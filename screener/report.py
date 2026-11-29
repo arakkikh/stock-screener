@@ -224,7 +224,7 @@ def analyze_momentum(df: pd.DataFrame, rs, cfg: dict, digits: int) -> Tuple[Opti
     vcp = mo.find_vcp(df, cfg)
     if vcp is not None:
         summary["vcp"] = {
-            "status": vcp["status"],
+            "status": mo.apply_breakout_rs(vcp["status"], summary["rs"], cfg),
             "pivot": _num(vcp["pivot"], digits),
             "pivot_date": dates[vcp["pivot_i"]],
             "to_pivot_pct": _num((vcp["pivot"] / close.iloc[-1] - 1) * 100, 1),

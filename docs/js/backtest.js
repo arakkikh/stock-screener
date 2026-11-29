@@ -134,12 +134,14 @@ function rciHTML(d) {
 function momentumHTML(d) {
   const m = d.momentum, b = d.config.backtest;
   if (!m) return "";
+  const rsMin = d.config.momentum.vcp.breakout_rs_min;
+  const rsNote = rsMin ? `（RS ${rsMin}以上）` : "";
   const hs = b.momentum_horizons.map(String);
   const h = hs.includes(String(ui.mohorizon)) ? String(ui.mohorizon) : hs[1];
   const base = { train: m.baseline.train.h[h]?.mean, test: m.baseline.test.h[h]?.mean };
   const variantRows = m.variants
     .map((v) => `
-      <tr class="${v.current ? "base" : ""}"><td><b>${esc(v.label)}</b><br><span class="small muted">出来高を伴う上抜け</span></td>${cell(v.breakout.train.h[h], base.train)}${cell(v.breakout.test.h[h], base.test)}</tr>
+      <tr class="${v.current ? "base" : ""}"><td><b>${esc(v.label)}</b><br><span class="small muted">出来高を伴う上抜け${rsNote}</span></td>${cell(v.breakout.train.h[h], base.train)}${cell(v.breakout.test.h[h], base.test)}</tr>
       <tr><td><span class="small muted">出来高不足の上抜け</span></td>${cell(v.weak.train.h[h], base.train)}${cell(v.weak.test.h[h], base.test)}</tr>`)
     .join("");
   const now = m.variants.find((v) => v.current);

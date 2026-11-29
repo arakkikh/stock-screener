@@ -179,6 +179,7 @@ def run_momentum(market, cfg: dict, as_of: dt.date, split: pd.Timestamp) -> dict
     high = pd.DataFrame({c: f["high"] for c, f in frames.items()})
     low = pd.DataFrame({c: f["low"] for c, f in frames.items()})
     passed = bt.template_history(close, high, low, cfg)
+    rating = bt.rs_rating_history(close, cfg)
 
     prepared = {}
     base = Collector(horizons)
@@ -199,7 +200,7 @@ def run_momentum(market, cfg: dict, as_of: dt.date, split: pd.Timestamp) -> dict
         trades = defaultdict(lambda: {p: [] for p in PERIODS})
         for code, df in frames.items():
             is_test, forward, drawdown = prepared[code]
-            days = bt.vcp_breakout_days(df, passed[code], changed)
+            days = bt.vcp_breakout_days(df, passed[code], changed, rating=rating[code])
             for key in ("breakout", "weak"):
                 collector.add(key, days[key].to_numpy(), is_test, forward, drawdown)
             if not change:  # 売買シミュレーションは現在の設定だけ

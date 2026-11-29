@@ -279,3 +279,15 @@ def test_ma_break_only_on_the_day_it_crosses():
 def test_no_ma_break_while_above_the_line():
     close = line(100, 130, 80)
     assert not mo.ma_break_with_volume(frame(close, [1000.0] * 79 + [5000.0]), cfg()).any()
+
+
+# ---- ブレイクアウトに必要な RS（米国株だけ設定） ----
+
+def test_breakout_rs_requirement_only_where_configured():
+    us, jp = cfg("us"), cfg("jp")
+    assert mo.breakout_rs_min(us) == 90 and mo.breakout_rs_min(jp) == 0
+    assert mo.apply_breakout_rs("breakout", 89, us) == "low_rs"
+    assert mo.apply_breakout_rs("breakout", 90, us) == "breakout"
+    assert mo.apply_breakout_rs("breakout", None, us) == "low_rs"
+    assert mo.apply_breakout_rs("weak", 50, us) == "weak"          # 出来高不足はそのまま
+    assert mo.apply_breakout_rs("breakout", 70, jp) == "breakout"  # 日本株は条件なし

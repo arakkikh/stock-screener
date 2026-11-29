@@ -287,6 +287,13 @@ jp:
 us:
   notify:
     enabled: true           # 米国株の通知のオン／オフ
+  momentum:
+    vcp:
+      # ブレイクアウト（出来高を伴う上抜け）と表示するのは、RS がこの値以上の銘柄だけ（未満は「上抜け（RS不足）」）。
+      # 2026年11月の比較（scripts/run_breakout_sweep.py）で追加。S&P 500 の過去10年で、出口ルールどおりの売買が
+      # 古い期間 +1.19% → +2.70%、直近2年 −1.04% → +2.79% になった（回数は226→75回・55→23回と少ない）。
+      # 書かない市場（日本株）は条件なし。トレンドテンプレートの RS（rs_min）は変えていない
+      breakout_rs_min: 90
   thermometer:
     vol_index_min: 30       # VIX 仮置き
   fundamentals:

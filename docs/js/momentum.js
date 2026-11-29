@@ -18,6 +18,7 @@ export const VCP_STATUS = {
   forming: "VCP形成中",
   breakout: "ブレイクアウト",
   weak: "上抜け（出来高不足）",
+  low_rs: "上抜け（RS不足）",
   failed: "上抜け後に反落",
 };
 
@@ -171,6 +172,8 @@ function alertsHTML(d, s) {
   if (off) out.push(`<div class="alert ${off.level}">${off.short}<small>${off.text}候補は消していません。</small></div>`);
   if (v?.status === "weak")
     out.push(`<div class="alert info">ピボットを上抜けましたが、出来高が足りません（平均の${number(v.volume_ratio, 1)}倍）。</div>`);
+  if (v?.status === "low_rs")
+    out.push(`<div class="alert info">上抜け（RS不足）<small>${shortDate(v.breakout_date)} にピボットを平均の${number(v.volume_ratio, 1)}倍の出来高で上抜けましたが、RS が ${s.rs ?? "—"} で、ブレイクアウトの基準（RS ${d.config.momentum.vcp.breakout_rs_min}以上）に届きません。この市場の過去10年の検証では、RS が基準未満の上抜けは成績が悪かったため、ブレイクアウトとは区別しています。</small></div>`);
   if (v?.status === "failed")
     out.push(`<div class="alert warn">上抜け後に反落<small>${shortDate(v.breakout_date)} にピボットを上抜けましたが、終値がピボット以下に戻っています。</small></div>`);
   if (s.ma_break)

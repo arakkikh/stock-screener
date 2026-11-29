@@ -80,9 +80,10 @@ def prepare(market, cfg, as_of, split):
     print(f"[{market.key}・基準比較] 逆張り: {len(c_frames)} 銘柄")
 
     passed = bt.template_history(close, high, low, cfg)
+    rating = bt.rs_rating_history(close, cfg)
     momentum = []
     for code, df in mo_frames.items():
-        breakout = bt.vcp_breakout_days(df, passed[code], cfg)["breakout"]
+        breakout = bt.vcp_breakout_days(df, passed[code], cfg, rating=rating[code])["breakout"]
         trades = bt.simulate(df, breakout, stop_pct=cfg["momentum"]["exit"]["stop_loss_pct"],
                              stop_flag=mo.ma_break_with_volume(df, cfg), max_hold=cfg["forward"]["breakout_max_hold"])
         momentum.append((df.index, np.asarray(df.index >= split), bt.forward_returns(df, b["momentum_horizons"]),

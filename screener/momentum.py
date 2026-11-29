@@ -190,6 +190,19 @@ def find_vcp(df: pd.DataFrame, cfg: dict) -> Optional[dict]:
 
 # ---------------------------------------------------------------- 50日線割れ
 
+def breakout_rs_min(cfg: dict) -> int:
+    """ブレイクアウトに必要な RS（設定がなければ 0 = 条件なし）。"""
+    return int(cfg["momentum"]["vcp"].get("breakout_rs_min", 0) or 0)
+
+
+def apply_breakout_rs(status: str, rs, cfg: dict) -> str:
+    """出来高を伴う上抜けでも、RS が基準に届かなければ "low_rs"（上抜け・RS不足）にする。"""
+    need = breakout_rs_min(cfg)
+    if status == "breakout" and need and (rs is None or rs < need):
+        return "low_rs"
+    return status
+
+
 def ma_break_with_volume(df: pd.DataFrame, cfg: dict) -> pd.Series:
     """出来高を伴って50日線を割った日に True。
 

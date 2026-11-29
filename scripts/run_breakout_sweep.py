@@ -108,9 +108,10 @@ def main() -> int:
 
     def breakout_days(changed):
         passed = bt.template_history(close, high, low, changed)
+        rating = bt.rs_rating_history(close, changed)
         days = {}
         for code, df in frames.items():
-            flags = bt.vcp_breakout_days(df, passed[code].reindex(df.index, fill_value=False), changed)
+            flags = bt.vcp_breakout_days(df, passed[code].reindex(df.index, fill_value=False), changed, rating=rating[code])
             days[code] = (flags["breakout"].to_numpy(), flags["weak"].to_numpy())
         return passed, days
 

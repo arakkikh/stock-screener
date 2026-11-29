@@ -134,5 +134,67 @@
     "lost_after_days": 120
    }
   }
+ },
+ "4e9a78b3": {
+  "mode": "momentum",
+  "first": "2026-11-27",
+  "config": {
+   "momentum": {
+    "ma": {
+     "fast": 50,
+     "mid": 150,
+     "slow": 200
+    },
+    "template": {
+     "slow_rising_days": 22,
+     "year_days": 252,
+     "above_low_pct": 30,
+     "within_high_pct": 25,
+     "rs_min": 70
+    },
+    "rs": {
+     "periods": [
+      63,
+      126,
+      189,
+      252
+     ],
+     "weights": [
+      2,
+      1,
+      1,
+      1
+     ]
+    },
+    "vcp": {
+     "lookback_days": 120,
+     "swing_window": 5,
+     "min_contractions": 2,
+     "max_contractions": 4,
+     "max_first_depth_pct": 35,
+     "max_last_depth_pct": 10,
+     "min_depth_pct": 2,
+     "shrink_ratio": 1.0,
+     "max_high_rise_pct": 3,
+     "require_volume_dry": true,
+     "volume_avg_days": 50,
+     "breakout_volume_ratio": 1.5,
+     "breakout_recent_days": 5,
+     "breakout_rs_min": 90
+    },
+    "exit": {
+     "stop_warn_pct": -7,
+     "stop_loss_pct": -8,
+     "ma_break_volume_ratio": 1.5
+    }
+   },
+   "forward": {
+    "min_samples": 30,
+    "entry_max_hold": 20,
+    "entry_stop_pct": null,
+    "breakout_max_hold": 40,
+    "lost_after_days": 120
+   }
+  }
  }
 }

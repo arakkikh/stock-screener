@@ -236,3 +236,29 @@ def test_rci_level_study_ignores_levels_with_too_few_samples():
     rng = np.random.default_rng(11)
     df = make_df(list(100 + np.cumsum(rng.normal(0, 1.5, 600))))
     assert bt.rci_level_study(df, [-70, -80, -90], cfg(), horizon=10, min_samples=10_000)["best"] is None
+
+
+def test_vcp_breakout_days_moves_low_rs_breakouts_where_configured():
+    import copy
+    c = copy.deepcopy(cfg())
+    c["momentum"]["vcp"]["breakout_rs_min"] = 90
+    points = [(0, 50), (30, 100), (40, 80), (50, 98), (58, 89), (66, 97), (72, 93), (78, 96)]
+    days, values = zip(*points)
+    close = pd.Series(list(np.interp(range(days[-1] + 1), days, values)) + [99.0, 100.0, 101.0])
+    volume = [1000.0] * 50 + [600.0] * 16 + [300.0] * 13 + [2000.0, 500.0, 500.0]
+    df = pd.DataFrame({"open": close, "high": close + 0.5, "low": close - 0.5, "close": close, "volume": volume})
+    always = pd.Series(True, index=df.index)
+    with pytest.raises(ValueError):
+        bt.vcp_breakout_days(df, always, c)                     # RS を渡さないと使えない
+    high = bt.vcp_breakout_days(df, always, c, rating=pd.Series(95.0, index=df.index))
+    low = bt.vcp_breakout_days(df, always, c, rating=pd.Series(80.0, index=df.index))
+    assert list(high.index[high["breakout"]]) == [79] and not high["low_rs"].any()
+    assert not low["breakout"].any() and list(low.index[low["low_rs"]]) == [79]
+
+
+def test_rs_rating_history_matches_template_ranking():
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    close = pd.DataFrame({c: np.linspace(100, 100 + 20 * k, 300) for k, c in enumerate("ABCDE")}, index=idx)
+    rating = bt.rs_rating_history(close, cfg())
+    assert list(rating.iloc[-1].rank()) == [1.0, 2.0, 3.0, 4.0, 5.0]   # よく上がった銘柄ほど高い
+    assert rating.iloc[-1].between(1, 99).all()

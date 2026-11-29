@@ -145,6 +145,7 @@ python3 -m http.server 8000 --directory docs
 - 定義は一般的なものをもとにした自前の実装で、基準は `config/thresholds.yaml` の `health:`（仮置き）。毎日のデータ更新で2000年から計算し直します。
 - 状態別のバックテスト（検証結果ページ）は手元で実行します: `.venv/bin/python scripts/run_health_study.py --market jp`（us も同様）
 - 状態が変わった日とフォロースルーデーの日は、Discord 通知に1行入ります。シグナル追跡（5C）の履歴にも、その日の状態（基準の指数: S&P 500／日経平均）を記録します。
+- **米国株のブレイクアウトは「RS 90以上」の銘柄だけ**です（`config/thresholds.yaml` の `us: momentum: vcp: breakout_rs_min`）。RS が届かない上抜けは「上抜け（RS不足）」と表示します。比較は `scripts/run_breakout_sweep.py`。日本株は条件なし。
 - カレンダーの決算は「会社名（コード）」で表示し、押すと銘柄の詳細へ移ります。市場・コードで絞り込み、コード順に並べ替えできます。
 
 ## データについて

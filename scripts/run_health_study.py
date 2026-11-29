@@ -112,13 +112,14 @@ def run_momentum(market, cfg, as_of, split, state):
     high = pd.DataFrame({c: f["high"] for c, f in frames.items()})
     low = pd.DataFrame({c: f["low"] for c, f in frames.items()})
     passed = bt.template_history(close, high, low, cfg)
+    rating = bt.rs_rating_history(close, cfg)
     collector, trades = ByGroup(b["momentum_horizons"]), []
     for code, df in frames.items():
         states = state.reindex(df.index).to_numpy()
         is_test = np.asarray(df.index >= split)
         forward = bt.forward_returns(df, b["momentum_horizons"])
         collector.add("baseline", np.ones(len(df), dtype=bool), states, is_test, forward)
-        days = bt.vcp_breakout_days(df, passed[code], cfg)
+        days = bt.vcp_breakout_days(df, passed[code], cfg, rating=rating[code])
         collector.add("breakout", days["breakout"].to_numpy(), states, is_test, forward)
         for t in bt.simulate(df, days["breakout"], stop_pct=cfg["momentum"]["exit"]["stop_loss_pct"],
                              stop_flag=mo.ma_break_with_volume(df, cfg), max_hold=cfg["forward"]["breakout_max_hold"]):

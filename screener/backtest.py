@@ -160,6 +160,14 @@ def summarize_trades(trades: List[dict]) -> Optional[dict]:
 
 # ---------------------------------------------------------------- 順張り（過去の全日程）
 
+def rs_rating_history(close: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """相対強度（RS、1〜99）を過去の全営業日について求める。列が銘柄、行が日付。"""
+    rs = cfg["momentum"]["rs"]
+    close = close.ffill()
+    score = sum(w * (close / close.shift(n) - 1) for n, w in zip(rs["periods"], rs["weights"]))
+    return np.ceil(score.rank(axis=1, pct=True) * 99).clip(1, 99)
+
+
 def template_history(close: pd.DataFrame, high: pd.DataFrame, low: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     """トレンドテンプレートに全条件合格していたかを、過去の全営業日について求める。
 
@@ -175,8 +183,7 @@ def template_history(close: pd.DataFrame, high: pd.DataFrame, low: pd.DataFrame,
     year_low = low.rolling(t["year_days"]).min()
     year_high = high.rolling(t["year_days"]).max()
 
-    score = sum(w * (close / close.shift(n) - 1) for n, w in zip(rs["periods"], rs["weights"]))
-    rating = np.ceil(score.rank(axis=1, pct=True) * 99).clip(1, 99)
+    rating = rs_rating_history(close, cfg)
 
     eps = mo.EPS
     passed = (
@@ -192,12 +199,18 @@ def template_history(close: pd.DataFrame, high: pd.DataFrame, low: pd.DataFrame,
     return passed.fillna(False)
 
 
-def vcp_breakout_days(df: pd.DataFrame, passed: pd.Series, cfg: dict, window: int = 320) -> pd.DataFrame:
+def vcp_breakout_days(df: pd.DataFrame, passed: pd.Series, cfg: dict, window: int = 320,
+                      rating: Optional[pd.Series] = None) -> pd.DataFrame:
     """VCPのピボットを上抜けた日を、過去にさかのぼって探す。
 
     その日までのデータだけで判定する（先のデータは使わない）。
-    戻り値の列: breakout = 出来高を伴う上抜け, weak = 出来高不足の上抜け
+    戻り値の列: breakout = 出来高を伴う上抜け, weak = 出来高不足の上抜け,
+               low_rs = 出来高を伴う上抜けだが、RS が breakout_rs_min に届かない（設定がある市場だけ）
+    rating はその銘柄の日ごとの RS（rs_rating_history の1列）。breakout_rs_min を設定した市場では必須。
     """
+    need = mo.breakout_rs_min(cfg)
+    if need and rating is None:
+        raise ValueError("breakout_rs_min を使う市場では、rating（日ごとの RS）を渡してください")
     close = df["close"].to_numpy()
     flags = passed.reindex(df.index, fill_value=False).to_numpy(dtype=bool)
     strong = np.zeros(len(df), dtype=bool)
@@ -214,7 +227,12 @@ def vcp_breakout_days(df: pd.DataFrame, passed: pd.Series, cfg: dict, window: in
             strong[t] = True
         elif found["status"] == "weak":
             weak[t] = True
-    return pd.DataFrame({"breakout": strong, "weak": weak}, index=df.index)
+    low_rs = np.zeros(len(df), dtype=bool)
+    if need:
+        enough = (rating.reindex(df.index) >= need).fillna(False).to_numpy(dtype=bool)
+        low_rs = strong & ~enough
+        strong = strong & enough
+    return pd.DataFrame({"breakout": strong, "weak": weak, "low_rs": low_rs}, index=df.index)
 
 
 # ---------------------------------------------------------------- 銘柄ごとの RCI の水準
