@@ -2,10 +2,11 @@
 import { esc, number, shortDate } from "./format.js";
 import { LABEL, REVERSAL, WARNING } from "./labels.js";
 import { REGIME_LABEL } from "./regime.js";
+import { HEALTH_LABEL } from "./healthview.js";
 
 const ui = { horizon: null, hold: null, mohold: null, query: "", rgperiod: "all" };
 let current = null;
-let currentForward = null, currentCfg = null, currentStudy = null, currentSweep = null;
+let currentForward = null, currentCfg = null, currentStudy = null, currentSweep = null, currentHealth = null;
 
 const BUY = {
   cond1: "条件1（急落）", cond2: "条件2（25日線乖離）", cond3: "条件3（−2σ以下）", bb3: "条件3（−3σ到達）", cond4: "条件4（RCI）",
@@ -231,6 +232,12 @@ function forwardGroupHTML(d, f, cfg, [group, label, mode]) {
       .join("　");
     body += `<p class="small">シグナルの日の相場環境別（10営業日後）: ${parts}</p>`;
   }
+  if (current?.by_health && Object.values(current.by_health).some(Boolean)) {
+    const parts = Object.entries(current.by_health)
+      .map(([st, x]) => `${HEALTH_LABEL[st]} ${x ? `${pct(x.mean)}（${warn ? "的中" : "勝率"}${number(warn ? x.hit : x.win, 0)}%・${count(x.n)}件）` : "—"}`)
+      .join("　");
+    body += `<p class="small">シグナルの日の市場の健康状態別（10営業日後）: ${parts}</p>`;
+  }
   if (warn && current && Object.keys(f.warn_types).length) {
     const typeRows = Object.entries(f.warn_types)
       .map(([key, t]) => `<tr><td>${esc(LABEL[key] ?? key)}</td>${liveCell(t.h10, true)}${backtestCell(d.contrarian.signals[key]?.test.h["10"], true)}</tr>`)
@@ -359,15 +366,53 @@ function sweepHTML(sw) {
   </section>`;
 }
 
+// ------------------------------------------------------------ 市場の健康状態別の成績（フェーズ8A）
+
+const HL_ORDER = ["uptrend", "pressure", "correction", "rally"];
+const USAGE = {
+  any: "いつでも", up_pressure: "上昇・圧力のときだけ", uptrend_only: "上昇のときだけ", corr_rally: "調整・反発のときだけ",
+};
+
+function healthStudyHTML(st) {
+  if (!st) return "";
+  const period = ui.rgperiod === "test" ? "test" : "all";
+  const c = st.contrarian, m = st.momentum, b = st.config.backtest;
+  const h = String(b.main_horizon), mh = String(b.momentum_horizons[1]);
+  const days = HL_ORDER.map((s) => `${HEALTH_LABEL[s]} ${count(st.days[s][period])}日`).join("・");
+  const table = (rows, hh) => `<div class="scroll"><table class="bt"><tr><th>サイン</th>${HL_ORDER.map((s) => `<th>${HEALTH_LABEL[s]}</th>`).join("")}</tr>
+    ${rows.map(({ label, data, base }) => `<tr><td>${esc(label)}</td>${HL_ORDER.map((s) => rgCell(data?.[s]?.[period]?.[hh], base?.[s]?.[period]?.[hh]?.mean, false)).join("")}</tr>`).join("")}</table></div>`;
+  const usage = (label, trades, keys) => `<tr><td colspan="2"><b>${esc(label)}</b></td></tr>${keys.map((k) => {
+    const t = trades?.[k]?.[period];
+    return `<tr class="${k === "any" ? "base" : ""}"><td>${USAGE[k]}</td>${t ? `<td><b class="num">${pct(t.mean)}</b><br><span class="small muted num">勝率${number(t.win, 0)}%・${count(t.n)}回・平均${number(t.days, 0)}日</span></td>` : `<td class="muted">—</td>`}</tr>`;
+  }).join("")}`;
+  const sig = (k, label) => ({ label, data: c.signals[k], base: c.signals.baseline });
+  return `<section class="card">
+    <h2>市場の健康状態別の成績</h2>
+    <p class="small muted">${esc(st.index_name)}の健康状態（上昇・圧力・調整・反発）で、サインが出た日を分けました（期間は上の選択と同じ: ${period === "test" ? "直近2年" : "全期間"}）。
+      状態の日数: ${days}。<b class="better">色つき</b>は同じ状態で「いつ買っても」を上回ったもの。</p>
+    <h3>逆張り（${h}営業日後）</h3>
+    ${table([{ label: "いつ買っても（比較の基準）", data: c.signals.baseline }, sig("entry", LABEL.entry), sig("count2", "点灯2個以上"), sig("cond1", "条件1（急落）"), sig("bb3", "条件3（−3σ到達）")], h)}
+    ${m ? `<h3>順張り（${mh}営業日後）</h3>
+      ${table([{ label: "いつ買っても（比較の基準）", data: m.signals.baseline }, { label: "ブレイクアウト（出来高を伴う上抜け）", data: m.signals.breakout, base: m.signals.baseline }], mh)}` : ""}
+    <h3>使い方の比較（出口ルールどおりに売買した1回あたりの成績）</h3>
+    <div class="scroll"><table class="bt">
+      ${usage(`エントリー候補 → 25日線で利確（最大${st.config.forward.entry_max_hold}日）`, c.entry_trades, ["any", "corr_rally", "up_pressure"])}
+      ${m ? usage(`ブレイクアウト → 損切り・50日線割れ（最大${st.config.forward.breakout_max_hold}日）`, m.breakout_trades, ["any", "up_pressure", "uptrend_only"]) : ""}
+    </table></div>
+    <p class="small muted">${shortDate(st.as_of)} 時点。手数料・税金は含みません。過去の成績は将来を保証しません。</p>
+  </section>`;
+}
+
 // ------------------------------------------------------------ 画面
 
 // forward = 実運用での成績（なければ null）、cfg = 今のしきい値（市場のデータに入っているもの）
-export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null) {
+export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null, healthStudy = null) {
   current = d;
   currentForward = forward;
   currentCfg = cfg;
   currentStudy = study;
   currentSweep = sweep;
+  currentHealth = healthStudy;
   const p = d.period;
   app.innerHTML = `
     <a class="btn back" href="#${d.market}">← 一覧へ戻る</a>
@@ -379,7 +424,7 @@ export function renderBacktest(app, d, forward = null, cfg = null, study = null,
         ただし、相場全体が急落した日には多くの銘柄で同時にサインが出るため、回数ほどには独立した例は多くありません。</p>
     </section>
     ${cfg?.forward ? forwardHTML(d, forward, cfg) : ""}
-    ${regimeStudyHTML(study)}${sweepHTML(sweep)}
+    ${regimeStudyHTML(study)}${sweepHTML(sweep)}${healthStudyHTML(healthStudy)}
     ${contrarianHTML(d)}${rciHTML(d)}${momentumHTML(d)}`;
 }
 
@@ -389,7 +434,7 @@ export function initBacktest(app) {
     if (!key || key === "query" || !current) return;
     ui[key] = event.target.value;
     const y = window.scrollY;
-    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep);
+    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep, currentHealth);
     window.scrollTo(0, y);
   });
   app.addEventListener("input", (event) => {

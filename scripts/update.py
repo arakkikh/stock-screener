@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 import markets  # noqa: E402
 from markets import fetch  # noqa: E402
-from screener import events, forward, fundamentals, momentum, regime, report, sectors  # noqa: E402
+from screener import events, forward, fundamentals, health, momentum, regime, report, sectors  # noqa: E402
 from screener.config import load_thresholds  # noqa: E402
 
 DATA = ROOT / "docs" / "data"
@@ -91,14 +91,61 @@ def earnings_summary(market, entry: dict) -> dict:
 
 
 def track_signals(market, cfg: dict, as_of: dt.date, now: dt.datetime, mode: str, signals, frames, index_df,
-                  regime_by_date=None) -> None:
+                  regime_by_date=None, health_by_date=None) -> None:
     """シグナルの自動追跡（フォワードテスト）。失敗しても、ほかの更新結果は保存できるようにする。"""
     try:
-        r = forward.update(DATA / "forward", market.key, cfg, as_of, mode, signals, frames, index_df, now, regime_by_date)
+        r = forward.update(DATA / "forward", market.key, cfg, as_of, mode, signals, frames, index_df, now,
+                           regime_by_date, health_by_date)
         print(f"[{market.key}・追跡] シグナル {r['added']} 件を記録、成績が埋まった {r['finished']} 件（累計 {r['total']} 件）")
     except Exception as err:  # noqa: BLE001
         # GitHub Actions の画面に警告として出る
         print(f"::warning::[{market.key}] シグナルの追跡に失敗しました（ほかの更新は保存します）: {err!r}", file=sys.stderr)
+
+
+def update_health(market, cfg: dict, as_of: dt.date, now: dt.datetime):
+    """市場の健康状態を計算して書く。戻り値は基準の指数（先頭）の {日付: 状態}（失敗したら None）。
+
+    docs/data/<市場>_health.json … 最新の状態（一覧のカード・通知用。小さい）
+    docs/data/health_<キー>.json  … 2000年からの履歴（履歴画面用）
+    失敗しても、ほかの更新は続ける。
+    """
+    try:
+        start = dt.date.fromisoformat(str(cfg["health"]["start"]))
+        years = as_of.year - start.year + 1
+        tickers = [t for _, _, t, _ in market.health_indices]
+        prices = fetch.download_daily(tickers, as_of, period=f"{years}y")
+        cards, primary = [], None
+        for key, name, ticker, note in market.health_indices:
+            df = prices.get(ticker)
+            if df is None:
+                raise RuntimeError(f"{name}（{ticker}）を取得できませんでした")
+            df = df[df.index >= pd.Timestamp(start)]
+            table = health.compute(df, cfg)
+            if table.empty:
+                raise RuntimeError(f"{name} の出来高が取得できません")
+            card = health.latest(table, key, name, note)
+            cards.append(card)
+            write_json(DATA / f"health_{key}.json", {"key": key, "name": name, "note": note, "as_of": card["date"], **health.history(table)})
+            if primary is None:
+                primary = health.by_date(table)
+            print(f"[{market.key}・健康状態] {name} {card['date']}: {card['state']}（有効なDD {card['dd_active']}日）")
+        write_json(DATA / f"{market.key}_health.json", {
+            "market": market.key, "as_of": as_of.isoformat(), "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "config": cfg["health"], "indices": cards,
+        })
+        return primary
+    except Exception as err:  # noqa: BLE001
+        print(f"::warning::[{market.key}] 市場の健康状態の計算に失敗しました（ほかの更新は保存します）: {err!r}", file=sys.stderr)
+        return None
+
+
+def load_health_map(market) -> dict:
+    """保存済みの履歴から、基準の指数の {日付: 状態} を作る（順張りの更新で、追跡履歴に書き込むため）。"""
+    if not market.health_indices:
+        return {}
+    data = read_json(DATA / f"health_{market.health_indices[0][0]}.json", {})
+    names = {v: k for k, v in health.CODE.items()}
+    return {d: names[s] for d, s in zip(data.get("t", []), data.get("s", ""))}
 
 
 def update_regime(market, cfg: dict, as_of: dt.date, now: dt.datetime, frames, prices):
@@ -259,8 +306,9 @@ def run_contrarian(market, cfg: dict, as_of: dt.date, now: dt.datetime, force: b
     print(f"[{market.key}] 完了: {len(charts)} 銘柄を更新、取得失敗 {failed or 'なし'}、最新日のデータなし {stale or 'なし'}")
 
     frames = {code: prices[t] for code, t in tickers.items() if t in prices}
+    health_by_date = update_health(market, cfg, as_of, now)
     track_signals(market, cfg, as_of, now, "contrarian", forward.contrarian_signals(stocks, as_of.isoformat()),
-                  frames, index_df)
+                  frames, index_df, health_by_date=health_by_date)
     return 0
 
 
@@ -362,7 +410,7 @@ def run_momentum(market, cfg: dict, as_of: dt.date, now: dt.datetime, force: boo
     regime_by_date = update_regime(market, cfg, as_of, now, frames, prices)
     update_sectors(market, cfg, as_of, now, frames, prices, universe)
     track_signals(market, cfg, as_of, now, "momentum", forward.momentum_signals(stocks, as_of.isoformat()),
-                  frames, prices.get(market.index_ticker), regime_by_date)
+                  frames, prices.get(market.index_ticker), regime_by_date, load_health_map(market))
     vcp = sum(1 for s in stocks if s.get("vcp"))
     print(
         f"[{tag}] 完了: 判定 {len(stocks)} 銘柄、全条件合格 {len(passed)}、VCP {vcp}、"

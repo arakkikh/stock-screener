@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 REGIME_LABEL = {"contrarian": "逆張り向き", "momentum": "順張り向き", "wait": "様子見"}
+HEALTH_LABEL = {"uptrend": "上昇", "pressure": "圧力", "correction": "調整", "rally": "反発（FTD待ち）"}
 WARNING_LABEL = {
     "hanging_man": "首吊り線", "harami_top": "高値圏のはらみ線", "double_top": "ダブルトップ割れ",
     "triple_top": "トリプルトップ割れ", "island_top": "アイランドリバーサル", "two_black": "下放れ二本黒",
@@ -49,6 +50,17 @@ def regime_lines(regime: Optional[dict]) -> List[str]:
     high = cfg.get("vix_high")
     if high is not None and len(vix) >= 2 and vix[-1] > high >= vix[-2]:
         out.append(f"VIX が {vix[-1]:.1f} になり、{high} を超えました（恐怖指数が高い）")
+    return out
+
+
+def health_lines(health: Optional[dict]) -> List[str]:
+    """市場の健康状態が今日変わった指数と、今日フォロースルーデーが出た指数。"""
+    out = []
+    for x in (health or {}).get("indices", []):
+        if x.get("ftd_today"):
+            out.append(f"{x['name']}: フォロースルーデー（前日比 {x['change']:+.2f}%）。状態は「{HEALTH_LABEL[x['state']]}」")
+        elif x.get("prev_state") and x["state"] != x["prev_state"]:
+            out.append(f"{x['name']}: 「{HEALTH_LABEL[x['prev_state']]}」→「{HEALTH_LABEL[x['state']]}」（有効なDD {x['dd_active']}日）")
     return out
 
 
@@ -112,7 +124,7 @@ def watchlist_lines(codes: List[str], contrarian: Optional[dict], momentum: Opti
 
 def build_message(market_label: str, as_of: str, sections: Dict[str, List[str]], site_url: str = "") -> Optional[str]:
     """セクションごとの行から1通の文面を作る。中身がなければ None。"""
-    titles = {"regime": "相場環境", "candidates": "新しい候補", "events": "次の営業日の重要イベント", "watch": "ウォッチリスト"}
+    titles = {"health": "市場の健康状態", "regime": "相場環境", "candidates": "新しい候補", "events": "次の営業日の重要イベント", "watch": "ウォッチリスト"}
     parts = [f"**株スクリーナー {market_label}（{as_of[5:].replace('-', '/')} 終値）**"]
     filled = False
     for key, title in titles.items():

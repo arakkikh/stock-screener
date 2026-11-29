@@ -6,6 +6,7 @@ import { loadPositions } from "./portfolio.js";
 import { mountFundCard } from "./fund.js";
 import { mountSizer } from "./sizer.js";
 import { regimeHTML, getRegime, mismatch } from "./regime.js";
+import { healthCardHTML, getHealth } from "./healthview.js";
 import { inStrong } from "./sectors.js";
 import { stockMemoHTML } from "./supplyview.js";
 
@@ -155,7 +156,7 @@ function refreshList() {
 export function renderMomentumList(app, d) {
   if (ui.market !== d.market) Object.assign(ui, { theme: "", query: "", listScroll: 0, market: d.market });
   current = d;
-  app.innerHTML = regimeHTML(getRegime(d.market)) + introHTML(d) + `<div id="mo-controls">${controlsHTML(d)}</div><div id="mo-list">${listHTML(d)}</div>` + rulesHTML(d);
+  app.innerHTML = healthCardHTML(getHealth(d.market), d.market) + regimeHTML(getRegime(d.market)) + introHTML(d) + `<div id="mo-controls">${controlsHTML(d)}</div><div id="mo-list">${listHTML(d)}</div>` + rulesHTML(d);
   window.scrollTo(0, ui.listScroll);
 }
 

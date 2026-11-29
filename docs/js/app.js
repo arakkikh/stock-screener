@@ -8,7 +8,8 @@ import { renderPortfolio, renderNewPosition, renderSettings, renderStats, initPo
 import { mountSizer } from "./sizer.js";
 import { regimeHTML, setRegime, getRegime, mismatch } from "./regime.js";
 import { setSectors, getSectors, watchOnly, sectorDowntrend, inStrong, renderSectors } from "./sectors.js";
-import { renderCalendar, bannerHTML } from "./calendar.js";
+import { renderCalendar, bannerHTML, initCalendar } from "./calendar.js";
+import { healthCardHTML, setHealth, getHealth, renderHealthHistory, initHealth } from "./healthview.js";
 import { marketMemoHTML, stockMemoHTML, supplyBadges, stockState, loadStock, initSupply } from "./supplyview.js";
 import { renderMomentumList, renderMomentumDetail, initMomentum } from "./momentum.js";
 import { renderFundList, renderFundDetail, mountFundCard, initFund } from "./fund.js";
@@ -242,7 +243,7 @@ function rulesHTML(d) {
 }
 
 function renderList(d) {
-  app.innerHTML = regimeHTML(getRegime(d.market)) + (d.market === "jp" ? marketMemoHTML(d.config) : "") + thermometerHTML(d) + `<div id="controls">${controlsHTML(d)}</div><div id="list">${listHTML(d)}</div>` + rulesHTML(d);
+  app.innerHTML = healthCardHTML(getHealth(d.market), d.market) + regimeHTML(getRegime(d.market)) + (d.market === "jp" ? marketMemoHTML(d.config) : "") + thermometerHTML(d) + `<div id="controls">${controlsHTML(d)}</div><div id="list">${listHTML(d)}</div>` + rulesHTML(d);
   window.scrollTo(0, ui.listScroll);
 }
 
@@ -473,6 +474,17 @@ async function route() {
     store.set("market", market);
     // 相場環境（なくても画面は出す）
     if (mode !== "fund" && !getRegime(market)) setRegime(market, await getJSON(`data/${market}_regime.json`).catch(() => null));
+    // 市場の健康状態（なくても画面は出す）
+    if (!getHealth(market)) setHealth(market, await getJSON(`data/${market}_health.json`).catch(() => null));
+    if (second === "h") {
+      const summary = getHealth(market);
+      const histories = {};
+      for (const x of summary?.indices ?? []) histories[x.key] = await getJSON(`data/health_${x.key}.json`).catch(() => null);
+      if (stale()) return;
+      document.getElementById("as-of").textContent = "";
+      renderHealthHistory(app, market, summary, histories);
+      return;
+    }
     // セクター強弱（一覧の絞り込みと「見るだけ」に使う。なくても画面は出す）
     if (!getSectors(market)) setSectors(market, await getJSON(`data/${market}_sectors.json`).catch(() => null));
     if (stale()) return;
@@ -499,9 +511,10 @@ async function route() {
         getJSON(`data/${market}_regime_study.json`).catch(() => null),
       ]);
       const sweep = await getJSON(`data/${market}_regime_sweep.json`).catch(() => null);
+      const healthStudy = await getJSON(`data/${market}_health_study.json`).catch(() => null);
       if (stale()) return;
       document.getElementById("as-of").textContent = "";
-      renderBacktest(app, data, forward, base?.config ?? null, study, sweep);
+      renderBacktest(app, data, forward, base?.config ?? null, study, sweep, healthStudy);
       window.scrollTo(0, 0);
       return;
     }
@@ -609,6 +622,8 @@ app.addEventListener("change", (event) => {
 
 initPortfolio(app, route, getJSON);
 initSupply(app, route, getJSON);
+initHealth(app, route);
+initCalendar(app, route);
 initMomentum(app, getJSON);
 initFund(app, getJSON);
 initBacktest(app);

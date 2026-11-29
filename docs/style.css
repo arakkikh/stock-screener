@@ -242,3 +242,23 @@ table.sector-table .badge { font-size: 10px; padding: 0 5px; }
 #market-tabs a { font-size: 14px; }
 /* 需給メモ（フェーズ7） */
 button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-size: 12px; }
+/* 市場の健康状態（フェーズ8A） */
+.health-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.health-row:last-of-type { border-bottom: 0; }
+.health-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+.hl-badge { font-weight: 700; font-size: 14px; padding: 2px 10px; border-radius: 6px; color: #fff; }
+.hl-uptrend { background: var(--good); fill: var(--good); }
+.hl-pressure { background: var(--warn); fill: var(--warn); }
+.hl-correction { background: var(--danger); fill: var(--danger); }
+.hl-rally { background: var(--down); fill: var(--down); }
+@media (prefers-color-scheme: dark) { .hl-badge { color: #111315; } }
+.hl-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 3px; vertical-align: middle; }
+.health-chart { width: 100%; height: auto; display: block; background: var(--bg); border-radius: 6px; margin-top: 6px; }
+.health-chart .line { fill: none; stroke: var(--text); stroke-width: 1.2; }
+.health-chart .dd-mark { stroke: var(--danger); stroke-width: 1.2; }
+.health-chart .ftd-mark { fill: var(--good); }
+/* カレンダーの決算（フェーズ8B） */
+.held-mark { display: inline-block; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 4px; margin-right: 4px; vertical-align: 1px; }
+@media (prefers-color-scheme: dark) { .held-mark { color: #111315; } }
+.cal-items a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); }
+#cal-list input[type="search"] { margin: 4px 0 2px; }

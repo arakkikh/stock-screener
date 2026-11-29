@@ -43,11 +43,15 @@ def compose(market_key: str, cfg: dict, watchlist_raw: str | None):
     regime = read(f"{market_key}_regime.json")
     if regime and contrarian and regime.get("as_of") != contrarian.get("as_of"):
         regime = None
+    health = read(f"{market_key}_health.json")
+    if health and contrarian and health.get("as_of") != contrarian.get("as_of"):
+        health = None  # 健康状態の計算に失敗した日は、古い変化を送らない
     as_of = contrarian["as_of"]
     nxt = ev.next_session(market_key, dt.date.fromisoformat(as_of))
     next_day = nxt.isoformat() if nxt else None
     n = cfg["notify"]
     sections = {
+        "health": notify.health_lines(health),
         "regime": notify.regime_lines(regime),
         "candidates": notify.candidate_lines(contrarian, momentum, n["max_names"]),
         "events": notify.event_lines(read("events.json"), next_day),

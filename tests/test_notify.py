@@ -81,3 +81,18 @@ def test_long_message_is_cut_but_keeps_disclaimer():
     lines = [f"銘柄{i}" * 20 for i in range(100)]
     text = nt.build_message("米国株", "2026-11-13", {"watch": lines})
     assert len(text) <= nt.LIMIT and text.endswith(nt.DISCLAIMER)
+
+
+def test_health_lines_on_state_change_and_follow_through():
+    health = {"indices": [
+        {"name": "S&P 500", "state": "pressure", "prev_state": "uptrend", "dd_active": 4, "ftd_today": False, "change": -0.5},
+        {"name": "ナスダック総合", "state": "uptrend", "prev_state": "rally", "dd_active": 0, "ftd_today": True, "change": 1.62},
+        {"name": "日経平均", "state": "uptrend", "prev_state": "uptrend", "dd_active": 1, "ftd_today": False, "change": 0.3},
+    ]}
+    assert nt.health_lines(health) == [
+        "S&P 500: 「上昇」→「圧力」（有効なDD 4日）",
+        "ナスダック総合: フォロースルーデー（前日比 +1.62%）。状態は「上昇」",
+    ]
+    assert nt.health_lines(None) == []
+    text = nt.build_message("米国株", "2026-11-27", {"health": nt.health_lines(health)})
+    assert text.index("■ 市場の健康状態") < text.index(nt.DISCLAIMER)

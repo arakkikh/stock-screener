@@ -249,3 +249,21 @@ def test_summary_splits_results_by_regime():
     g = fw.summarize_rows([a, b])["groups"][0]
     assert g["by_regime"]["momentum"]["mean"] == 2.0 and g["by_regime"]["wait"]["mean"] == -4.0
     assert g["by_regime"]["contrarian"] is None
+
+
+# ---- 市場の健康状態（フェーズ8A） ----
+
+def test_files_from_phase_6a_are_padded_with_health_field(tmp_path):
+    row = ["2026-11-13", "A", "entry", 100.0, "v"] + [None] * 9 + [fw.PENDING, "wait"]
+    (tmp_path / "jp_2026.json").write_text(json.dumps({"fields": fw.FIELDS[:-1], "rows": [row]}))
+    rows = fw.load_rows(tmp_path, "jp", [2026])[2026]
+    assert len(rows[0]) == len(fw.FIELDS) and rows[0][COL["e"]] == "wait" and rows[0][COL["h"]] is None
+
+
+def test_health_state_is_written_and_summarized():
+    a = finished("2026-11-02", "entry", "v", [1, 2, 3])
+    b = finished("2026-11-03", "entry", "v", [1, -4, 3])
+    assert fw.fill_by_date([a, b], "h", {"2026-11-02": "uptrend", "2026-11-03": "correction"}) == 2
+    g = fw.summarize_rows([a, b])["groups"][0]
+    assert g["by_health"]["uptrend"]["mean"] == 2.0 and g["by_health"]["correction"]["mean"] == -4.0
+    assert g["by_health"]["rally"] is None

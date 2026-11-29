@@ -5,7 +5,7 @@ import { pnl, ytd } from "../../docs/js/ledger.js";
 import { earningsStatus } from "../../docs/js/earnings.js";
 import { store, exportAll, importAll } from "../../docs/js/store.js";
 import { tradeOf, summarize, groupStats, kindOf, autoViolations, hasViolation, vsIndex, ytdVsIndex, SWITCH_REASON } from "../../docs/js/stats.js";
-import { earningsEvents, bannerHTML } from "../../docs/js/calendar.js";
+import { earningsEvents, bannerHTML, earningLink, filterEarnings } from "../../docs/js/calendar.js";
 import { upsert, removeDate, avgVolume, marginState, shortRatioState, flowSummary } from "../../docs/js/supply.js";
 import { lastFriday } from "../../docs/js/supplyview.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
@@ -584,6 +584,25 @@ test("直近の金曜日", () => {
   eq(lastFriday("2026-11-13"), "2026-11-13");  // 金曜
   eq(lastFriday("2026-11-15"), "2026-11-13");  // 日曜
   eq(lastFriday("2026-11-19"), "2026-11-13");  // 木曜
+});
+
+// ---- フェーズ8B: カレンダーの決算 ----
+test("決算に会社名とコードを出し、詳細画面へのリンクを付ける", () => {
+  const found = earningsEvents(calMarkets, calMomentum, openPos, "2026-12-01", "2026-12-31");
+  eq(found.find((e) => e.code === "7203").href, "#jp/7203");     // 逆張りの対象 → 逆張りの詳細
+  eq(found.find((e) => e.code === "8035").href, "#jp/m/8035");   // 順張りだけ → 順張りの詳細
+  eq(found.find((e) => e.code === "AAPL").href, "#us/AAPL");
+  eq(earningLink({ name: "Apple", code: "AAPL", href: "#us/AAPL", held: false }), '<a href="#us/AAPL">Apple（AAPL）</a>');
+  eq(earningLink({ name: "トヨタ", code: "7203", href: "#jp/7203", held: true }), '<span class="held-mark">保有中</span><b><a href="#jp/7203">トヨタ（7203）</a></b>');
+  eq(earningLink({ name: "A&B", code: "X", href: null, held: false }), "A&amp;B（X）");
+});
+test("決算を市場とコード・会社名で絞り込む", () => {
+  const list = [{ market: "jp", code: "7203", name: "トヨタ自動車" }, { market: "us", code: "AAPL", name: "Apple" }, { market: "jp", code: "6758", name: "ソニー" }];
+  eq(filterEarnings(list, { market: "all", query: "" }).length, 3);
+  eq(filterEarnings(list, { market: "jp", query: "" }).map((e) => e.code), ["7203", "6758"]);
+  eq(filterEarnings(list, { market: "all", query: "aap" }).map((e) => e.code), ["AAPL"]);
+  eq(filterEarnings(list, { market: "all", query: "トヨタ" }).map((e) => e.code), ["7203"]);
+  eq(filterEarnings(list, { market: "us", query: "7203" }), []);
 });
 
 document.getElementById("out").textContent =
