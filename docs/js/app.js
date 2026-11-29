@@ -524,9 +524,10 @@ async function route() {
       ]);
       const sweep = await getJSON(`data/${market}_regime_sweep.json`).catch(() => null);
       const healthStudy = await getJSON(`data/${market}_health_study.json`).catch(() => null);
+      const breakout = await getJSON(`data/${market}_breakout_sweep.json`).catch(() => null);
       if (stale()) return;
       document.getElementById("as-of").textContent = "";
-      renderBacktest(app, data, forward, base?.config ?? null, study, sweep, healthStudy);
+      renderBacktest(app, data, forward, base?.config ?? null, study, sweep, healthStudy, breakout);
       window.scrollTo(0, 0);
       return;
     }

@@ -6,7 +6,7 @@ import { HEALTH_LABEL } from "./healthview.js";
 
 const ui = { horizon: null, hold: null, mohold: null, query: "", rgperiod: "all" };
 let current = null;
-let currentForward = null, currentCfg = null, currentStudy = null, currentSweep = null, currentHealth = null;
+let currentForward = null, currentCfg = null, currentStudy = null, currentSweep = null, currentHealth = null, currentBreakout = null;
 
 const BUY = {
   cond1: "条件1（急落）", cond2: "条件2（25日線乖離）", cond3: "条件3（−2σ以下）", bb3: "条件3（−3σ到達）", cond4: "条件4（RCI）",
@@ -403,16 +403,44 @@ function healthStudyHTML(st) {
   </section>`;
 }
 
+// ------------------------------------------------------------ ブレイクアウトの条件を変えた場合
+
+function breakoutSweepHTML(sw) {
+  if (!sw) return "";
+  const h = sw.horizons[1];
+  const base = { train: sw.signals[0].h[h].train?.mean, test: sw.signals[0].h[h].test?.mean };
+  const signalRows = sw.signals
+    .map((s, i) => `<tr class="${i < 2 || s.current ? "base" : ""}"><td>${esc(s.label)}${s.current ? "<br><span class='small muted'>現在の設定</span>" : ""}</td>
+      ${cell(s.h[h].train, i ? base.train : null)}${cell(s.h[h].test, i ? base.test : null)}</tr>`)
+    .join("");
+  const tradeRows = (list) => list
+    .filter((s) => s.trades)
+    .map((s) => `<tr class="${s.current ? "base" : ""}"><td>${esc(s.label)}</td>${tradeCell(s.trades.train)}${tradeCell(s.trades.test)}</tr>`)
+    .join("");
+  return `<section class="card">
+    <h2>順張り：ブレイクアウトの条件を変えた場合</h2>
+    <p class="small muted">${esc(sw.universe)}で、条件を1つずつ変えて比べました（${shortDate(sw.as_of)} 時点）。基準は自動では変えません。
+      回数が少ない行は、偶然に大きく左右されます。</p>
+    <h3>買いの条件（${h}営業日後）</h3>
+    <div class="scroll"><table class="bt">${head(current, "条件")}${signalRows}</table></div>
+    <h3>買いの条件ごとの売買（今の出口ルール）</h3>
+    <div class="scroll"><table class="bt">${head(current, "条件")}${tradeRows(sw.signals)}</table></div>
+    <h3>出口ルールを変えた場合（今の買いの条件）</h3>
+    <div class="scroll"><table class="bt">${head(current, "出口ルール")}${tradeRows(sw.exits)}</table></div>
+  </section>`;
+}
+
 // ------------------------------------------------------------ 画面
 
 // forward = 実運用での成績（なければ null）、cfg = 今のしきい値（市場のデータに入っているもの）
-export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null, healthStudy = null) {
+export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null, healthStudy = null, breakout = null) {
   current = d;
   currentForward = forward;
   currentCfg = cfg;
   currentStudy = study;
   currentSweep = sweep;
   currentHealth = healthStudy;
+  currentBreakout = breakout;
   const p = d.period;
   app.innerHTML = `
     <a class="btn back" href="#${d.market}">← 一覧へ戻る</a>
@@ -425,7 +453,7 @@ export function renderBacktest(app, d, forward = null, cfg = null, study = null,
     </section>
     ${cfg?.forward ? forwardHTML(d, forward, cfg) : ""}
     ${regimeStudyHTML(study)}${sweepHTML(sweep)}${healthStudyHTML(healthStudy)}
-    ${contrarianHTML(d)}${rciHTML(d)}${momentumHTML(d)}`;
+    ${contrarianHTML(d)}${rciHTML(d)}${momentumHTML(d)}${breakoutSweepHTML(breakout)}`;
 }
 
 export function initBacktest(app) {
@@ -434,7 +462,7 @@ export function initBacktest(app) {
     if (!key || key === "query" || !current) return;
     ui[key] = event.target.value;
     const y = window.scrollY;
-    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep, currentHealth);
+    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep, currentHealth, currentBreakout);
     window.scrollTo(0, y);
   });
   app.addEventListener("input", (event) => {
