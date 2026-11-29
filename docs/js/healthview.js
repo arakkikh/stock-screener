@@ -9,6 +9,31 @@ const cache = {};
 export const setHealth = (market, data) => (cache[market] = data);
 export const getHealth = (market) => cache[market] ?? null;
 
+// 健康状態別のバックテストの結果（エントリー候補の補足に数字を出すため）
+const studies = {};
+export const setHealthStudy = (market, data) => (studies[market] = data);
+export const getHealthStudy = (market) => studies[market] ?? null;
+
+// 補足を出す状態（検証で、エントリー候補の成績が良かった局面）
+export const SUPPLEMENT_STATES = ["correction", "rally"];
+
+// 逆張りのエントリー候補に付ける補足。基準の指数（先頭）が調整・反発のときだけ返す（それ以外は null）。
+// 候補の判定には使わない。
+export function entrySupplement(market) {
+  const x = getHealth(market)?.indices?.[0];
+  if (!x || !SUPPLEMENT_STATES.includes(x.state)) return null;
+  const t = getHealthStudy(market)?.contrarian?.entry_trades;
+  const any = t?.any?.all, part = t?.corr_rally?.all;
+  const evidence = any && part
+    ? `過去10年の検証では、出口ルールどおりに売買した1回あたりの平均が、いつでも買った場合の ${pct(any.mean)} に対し、調整・反発のときは ${pct(part.mean)}（${part.n.toLocaleString("ja-JP")}回）でした。`
+    : "過去10年の検証では、この局面のエントリー候補の成績が良い傾向がありました。";
+  return {
+    short: "調整・反発中の候補",
+    title: `市場の補足：${x.name}が「${HEALTH_LABEL[x.state]}」`,
+    text: `${evidence}候補の判定には使っていません。過去の成績は将来を保証しません。`,
+  };
+}
+
 function reason(x, c) {
   const ftd = x.last_ftd ? `直近のFTD ${shortDate(x.last_ftd)}` : "FTDはまだありません";
   switch (x.state) {

@@ -6,6 +6,7 @@ import { earningsStatus } from "../../docs/js/earnings.js";
 import { store, exportAll, importAll } from "../../docs/js/store.js";
 import { tradeOf, summarize, groupStats, kindOf, autoViolations, hasViolation, vsIndex, ytdVsIndex, SWITCH_REASON } from "../../docs/js/stats.js";
 import { earningsEvents, bannerHTML, earningLink, filterEarnings } from "../../docs/js/calendar.js";
+import { setHealth, setHealthStudy, entrySupplement } from "../../docs/js/healthview.js";
 import { upsert, removeDate, avgVolume, marginState, shortRatioState, flowSummary } from "../../docs/js/supply.js";
 import { lastFriday } from "../../docs/js/supplyview.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
@@ -603,6 +604,28 @@ test("決算を市場とコード・会社名で絞り込む", () => {
   eq(filterEarnings(list, { market: "all", query: "aap" }).map((e) => e.code), ["AAPL"]);
   eq(filterEarnings(list, { market: "all", query: "トヨタ" }).map((e) => e.code), ["7203"]);
   eq(filterEarnings(list, { market: "us", query: "7203" }), []);
+});
+
+// ---- 市場の健康状態の補足 ----
+test("基準の指数が調整・反発のときだけ、エントリー候補に補足を出す", () => {
+  const card = (state) => ({ indices: [{ name: "日経平均", state }, { name: "TOPIX", state: "uptrend" }] });
+  setHealthStudy("t1", { contrarian: { entry_trades: { any: { all: { mean: 1.1, n: 2892 } }, corr_rally: { all: { mean: 1.71, n: 1317 } } } } });
+  setHealth("t1", card("uptrend"));
+  eq(entrySupplement("t1"), null);
+  setHealth("t1", card("pressure"));
+  eq(entrySupplement("t1"), null);
+  setHealth("t1", card("rally"));
+  const sup = entrySupplement("t1");
+  eq(sup.title, "市場の補足：日経平均が「反発（FTD待ち）」");
+  eq(sup.text.includes("+1.10%") && sup.text.includes("+1.71%") && sup.text.includes("1,317回"), true);
+  eq(sup.text.includes("候補の判定には使っていません"), true);
+  setHealth("t1", card("correction"));
+  eq(entrySupplement("t1").short, "調整・反発中の候補");
+});
+test("検証の結果がなくても補足は出し、データがなければ出さない", () => {
+  setHealth("t2", { indices: [{ name: "S&P 500", state: "correction" }] });
+  eq(entrySupplement("t2").text.startsWith("過去10年の検証では、この局面"), true);
+  eq(entrySupplement("t3"), null);
 });
 
 document.getElementById("out").textContent =

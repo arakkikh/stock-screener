@@ -9,7 +9,7 @@ import { mountSizer } from "./sizer.js";
 import { regimeHTML, setRegime, getRegime, mismatch } from "./regime.js";
 import { setSectors, getSectors, watchOnly, sectorDowntrend, inStrong, renderSectors } from "./sectors.js";
 import { renderCalendar, bannerHTML, initCalendar } from "./calendar.js";
-import { healthCardHTML, setHealth, getHealth, renderHealthHistory, initHealth } from "./healthview.js";
+import { healthCardHTML, setHealth, getHealth, renderHealthHistory, initHealth, entrySupplement, setHealthStudy, getHealthStudy, SUPPLEMENT_STATES } from "./healthview.js";
 import { marketMemoHTML, stockMemoHTML, supplyBadges, stockState, loadStock, initSupply } from "./supplyview.js";
 import { renderMomentumList, renderMomentumDetail, initMomentum } from "./momentum.js";
 import { renderFundList, renderFundDetail, mountFundCard, initFund } from "./fund.js";
@@ -157,10 +157,15 @@ function badgesHTML(stock) {
   const out = [];
   const recentEntry = recentOf(stock, "entry");
   if (isStop(stock)) out.push(`<span class="badge danger">最優先で損切り</span>`);
-  if (stock.entry) out.push(`<span class="badge entry">エントリー候補</span>`);
-  const off = stock.entry ? mismatch(current.market, "contrarian") : null;
-  if (off) out.push(`<span class="badge caution">${off.short}</span>`);
-  else if (recentEntry) out.push(`<span class="badge">候補 ${shortDate(recentEntry)}</span>`);
+  if (stock.entry) {
+    out.push(`<span class="badge entry">エントリー候補</span>`);
+    const off = mismatch(current.market, "contrarian");
+    if (off) out.push(`<span class="badge caution">${off.short}</span>`);
+    const sup = entrySupplement(current.market);
+    if (sup) out.push(`<span class="badge good">${sup.short}</span>`);
+  } else if (recentEntry) {
+    out.push(`<span class="badge">候補 ${shortDate(recentEntry)}</span>`);
+  }
   for (const k of stock.warnings) if (k !== "two_black") out.push(`<span class="badge warn">${LABEL[k]}</span>`);
   if (stock.trend.exit_warning) out.push(`<span class="badge warn">手仕舞い警戒</span>`);
   if (stock.trend.perfect_order) out.push(`<span class="badge good">保有継続ゾーン</span>`);
@@ -259,6 +264,9 @@ function alertsHTML(d, s) {
   if (s.entry) out.push(`<div class="alert entry">エントリー候補<small>買い条件の点灯後に反転サイン（${esc(today)}）が出ました。</small></div>`);
   const off = s.entry ? mismatch(d.market, "contrarian") : null;
   if (off) out.push(`<div class="alert ${off.level}">${off.short}<small>${off.text}候補は消していません。</small></div>`);
+  // 市場の健康状態が調整・反発なら、検証の結果を補足として出す（候補の判定には使わない）
+  const sup = s.entry ? entrySupplement(d.market) : null;
+  if (sup) out.push(`<div class="alert info">${esc(sup.title)}<small>${esc(sup.text)}<a href="#${d.market}/bt">検証結果を見る</a></small></div>`);
   // 需給メモがあれば、エントリー候補に補足として出す（候補の判定には使わない）
   const sd = s.entry ? stockState(d.market, s.code, d.config) : null;
   if (sd?.signals.length)
@@ -476,6 +484,10 @@ async function route() {
     if (mode !== "fund" && !getRegime(market)) setRegime(market, await getJSON(`data/${market}_regime.json`).catch(() => null));
     // 市場の健康状態（なくても画面は出す）
     if (!getHealth(market)) setHealth(market, await getJSON(`data/${market}_health.json`).catch(() => null));
+    // 補足に検証の数字を出すため。補足を出す状態のときだけ読む
+    const lead = getHealth(market)?.indices?.[0];
+    if (lead && SUPPLEMENT_STATES.includes(lead.state) && !getHealthStudy(market))
+      setHealthStudy(market, await getJSON(`data/${market}_health_study.json`).catch(() => null));
     if (second === "h") {
       const summary = getHealth(market);
       const histories = {};
