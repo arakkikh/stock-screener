@@ -4,7 +4,8 @@ import { LABEL, REVERSAL, WARNING } from "./labels.js";
 import { esc, price, number, pct, signClass, shortDate, todayISO, daysBetween } from "./format.js";
 import { drawChart, legendHTML } from "./chart.js";
 import { earningsInfo as earningsOf, overrideKey } from "./earnings.js";
-import { renderPortfolio, renderNewPosition, renderSettings, renderStats, renderMethods, prepareMethods, initPortfolio, loadPositions } from "./portfolio.js";
+import { renderPortfolio, renderNewPosition, renderManualPosition, renderSettings, renderStats, renderMethods, prepareMethods, initPortfolio, loadPositions } from "./portfolio.js";
+import { renderDiary, renderDiaryDay, renderTradeDiary, renderDaily, initDiary } from "./diaryview.js";
 import { initMethods } from "./methodsview.js";
 import { mountSizer } from "./sizer.js";
 import { regimeHTML, setRegime, getRegime, mismatch } from "./regime.js";
@@ -424,7 +425,7 @@ const MODE_PATH = { contrarian: "", momentum: "/m", fund: "/f", sector: "/s" };
 // 上部のタブ（市場）と、その下の切り替え（逆張り／順張り／ファンダ）の表示を合わせる
 function showTabs(market, mode) {
   for (const tab of document.querySelectorAll("#market-tabs a")) {
-    tab.classList.toggle("on", tab.dataset.market === (market ?? (location.hash.startsWith("#calendar") ? "calendar" : "portfolio")));
+    tab.classList.toggle("on", tab.dataset.market === (market ?? (location.hash.startsWith("#calendar") ? "calendar" : location.hash.startsWith("#diary") ? "diary" : "portfolio")));
     if (MARKETS.includes(tab.dataset.market)) tab.href = `#${tab.dataset.market}${MODE_PATH[mode]}`;
   }
   const modes = document.getElementById("mode-tabs");
@@ -445,7 +446,8 @@ async function route() {
   const [first, second, third, fourth, fifth] = decodeURIComponent(location.hash.slice(1)).split("/");
   const isPortfolio = first === "portfolio";
   const isCalendar = first === "calendar";
-  const market = isPortfolio || isCalendar ? null : MARKETS.includes(first) ? first : store.get("market", "jp");
+  const isDiary = first === "diary";
+  const market = isPortfolio || isCalendar || isDiary ? null : MARKETS.includes(first) ? first : store.get("market", "jp");
   const mode = isPortfolio ? "contrarian" : second === "m" ? "momentum" : second === "f" ? "fund" : second === "s" ? "sector" : "contrarian";
   showTabs(market, mode);
   updateBanner(token);
@@ -456,6 +458,19 @@ async function route() {
       if (stale()) return;
       document.getElementById("as-of").textContent = "";
       renderCalendar(app, events, context.markets, context.momentum, loadPositions());
+      return;
+    }
+    if (isDiary) {
+      const context = await loadPortfolioContext();
+      await prepareMethods();
+      if (stale()) return;
+      document.getElementById("as-of").textContent = "";
+      const ctx = { ...context, positions: loadPositions() };
+      if (second === "t" && third) await renderTradeDiary(app, ctx, third);
+      else if (second === "day") await renderDaily(app, ctx, /^\d{4}-\d{2}-\d{2}$/.test(third || "") ? third : undefined);
+      else if (second === "on" && /^\d{4}-\d{2}-\d{2}$/.test(third || "")) await renderDiaryDay(app, ctx, third);
+      else if (second === "cal") await renderDiary(app, ctx, "cal", /^\d{4}-\d{2}$/.test(third || "") ? third : undefined);
+      else await renderDiary(app, ctx);
       return;
     }
     if (isPortfolio) {
@@ -470,6 +485,8 @@ async function route() {
         const chart = await getJSON(`data/${folder}/${encodeURIComponent(fourth)}.json`).catch(() => null);
         if (stale()) return;
         renderNewPosition(app, context, third, fourth, chart, kind);
+      } else if (second === "manual") {
+        renderManualPosition(app, context);
       } else if (second === "settings") {
         renderSettings(app, context);
       } else if (second === "methods") {
@@ -639,6 +656,7 @@ app.addEventListener("change", (event) => {
 
 initPortfolio(app, route, getJSON);
 initMethods(app, route);
+initDiary(app, route);
 initSupply(app, route, getJSON);
 initHealth(app, route);
 initCalendar(app, route);

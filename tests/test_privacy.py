@@ -12,6 +12,7 @@ PERSONAL_KEYS = (
     "positions", "settings:money", "buyPrice", "stop0", "riskPct", "violations", "sd:mkt:jp", "sd:stock",
     # フェーズ9: 手法・日記（IndexedDB）
     "methodId", "methodLog", "methodHeld", "methodAtSell", "violationKeys", "noRules", "imagesIncluded",
+    "confidence", "mood", "closeAtNote", "asPlanned", "sellWhy", "ruleKept",
 )
 DIARY_DB = "stock-screener-diary"
 
@@ -93,5 +94,5 @@ def test_diary_is_never_referenced_by_scripts_actions_or_notifications():
     paths += list((ROOT / ".github" / "workflows").glob("*.yml"))
     for path in paths:
         text = path.read_text(encoding="utf-8")
-        for word in (DIARY_DB, "indexedDB", "methodId", "methodLog"):
+        for word in (DIARY_DB, "indexedDB", "methodId", "methodLog", "closeAtNote", "asPlanned", "ruleKept"):
             assert word not in text, f"{path.relative_to(ROOT)} に {word} があります"

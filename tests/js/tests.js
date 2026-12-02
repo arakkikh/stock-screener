@@ -15,6 +15,10 @@ import {
   DEFAULT_METHODS, hasRules, ruleSummary, validateMethod, methodForReason, migratePositions, currentMethodId, switched, switchMethod,
   methodName, activeMethods, applicableViolations, checklistOf, loadMethods, saveMethod, deleteMethod, moveMethod, resetMethodsCache, methodsCache,
 } from "../../docs/js/methods.js";
+import {
+  parseTags, envSnapshot, envText, targetOf, pendingReviews, timeline, filterTimeline, monthGrid, shiftMonth, skippedMove, validateDaily, validateReview,
+  getTrade, saveTrade, addNote, deleteNote, saveReview, saveDaily, getDaily, deleteDaily, deleteTradeDiary, imagesOf, addImage, allTrades,
+} from "../../docs/js/diary.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
 
 const results = { passed: 0, failed: [] };
@@ -796,6 +800,125 @@ atest("バックアップ: 日記のない古いファイルでは手法・日�
   }
   eq(store.get("positions"), [{ id: "old" }]);
   store.remove("positions");
+});
+
+// ---- トレード日記（フェーズ9B） ----
+test("日記: タグは区切り文字をまとめて読み、重複と # を除く", () => {
+  eq(parseTags("#半導体, 押し目、半導体　決算"), ["半導体", "押し目", "決算"]);
+  eq(parseTags(""), []);
+});
+test("日記: その日の環境とシグナルを記録し、対象外の銘柄は空にする", () => {
+  const env = envSnapshot({
+    date: "2026-11-20",
+    regime: { latest: { date: "2026-11-19", regime: "uptrend" } },
+    health: { indices: [{ name: "日経平均", state: "uptrend" }] },
+    stock: { conds: [1, 3], entry: true, reversal: [], warnings: ["two_black"] },
+    momentum: { passed: false, count: 6, rs: 85, vcp: { status: "breakout" } },
+  });
+  eq([env.regime.key, env.regime.asOf, env.health[0].name, env.inUniverse], ["uptrend", "2026-11-19", "日経平均", true]);
+  eq(env.signals.slice(0, 2), ["条件1", "条件3"]);
+  eq(env.signals.includes("トレンドテンプレート 6/8") && env.signals.includes("RS 85") && env.signals.includes("VCP ブレイクアウト"), true);
+  eq(env.signals.some((x) => x.startsWith("警戒: ")), true);
+  const none = envSnapshot({ date: "2026-11-20" });
+  eq([none.regime, none.health, none.signals, none.inUniverse], [null, [], [], false]);
+  eq(envText(none), "シグナル: アプリの対象外");
+  eq(envText(null), "記録なし");
+});
+test("日記: 利確目標は条件1なら登録時の水準、それ以外は計画の価格", () => {
+  eq(targetOf({ reason: "c1", target: 120, plan: { target: 999 } }), 120);
+  eq(targetOf({ reason: "other", plan: { target: 150 } }), 150);
+  eq(targetOf({ reason: "mo" }), null);
+});
+const diaryPositions = [
+  { id: "a", code: "7203", name: "トヨタ", market: "jp", methodId: "choruko", buyDate: "2026-11-01", memo: { why: "急落" }, sell: { date: "2026-11-10", note: "早売り" } },
+  { id: "b", code: "", name: "小型株X", market: "jp", methodId: "own", manual: true, buyDate: "2026-11-05", memo: {} },
+  { id: "c", code: "AAPL", name: "Apple", market: "us", methodId: "minervini", buyDate: "2026-10-01", sell: { date: "2026-11-12" } },
+];
+const diaryTrades = [
+  { id: "a", mood: "焦り", confidence: 2, tags: ["反発"], notes: [{ id: "n1", date: "2026-11-03", text: "決算が近い" }], review: { at: "x", good: "損切りが早い" } },
+  { id: "b", mood: "落ち着き", tags: [], notes: [] },
+];
+const diaryDailies = [{ id: "2026-11-10", text: "指数は反発", skipped: [{ code: "6758", name: "ソニー", reason: "高値圏" }], tags: ["見送り"], mood: "退屈" }];
+test("日記: 振り返り待ちは、決済済みで振り返りがないものだけ", () => {
+  eq(pendingReviews(diaryPositions, diaryTrades).map((p) => p.id), ["c"]);
+});
+test("日記: 時系列は新しい順に、買い・メモ・決済・日々の日記を並べる", () => {
+  const list = timeline(diaryPositions, diaryTrades, diaryDailies);
+  eq(list.map((e) => `${e.date}:${e.type}`), ["2026-11-12:sell", "2026-11-10:daily", "2026-11-10:sell", "2026-11-05:buy", "2026-11-03:note", "2026-11-01:buy", "2026-10-01:buy"]);
+  eq(list.find((e) => e.type === "sell" && e.posId === "a").reviewed, true);
+  eq(list.find((e) => e.type === "sell" && e.posId === "c").reviewed, false);
+});
+test("日記: キーワード・銘柄・手法・タグで絞り込む", () => {
+  const list = timeline(diaryPositions, diaryTrades, diaryDailies);
+  eq(filterTimeline(list, { query: "決算" }).map((e) => e.type), ["note"]);
+  eq(filterTimeline(list, { code: "7203" }).length, 3);
+  eq(filterTimeline(list, { code: "ソニー" }).map((e) => e.type), ["daily"]);
+  eq(filterTimeline(list, { methodId: "minervini" }).map((e) => e.posId), ["c", "c"]);
+  eq(filterTimeline(list, { tag: "見送り" }).map((e) => e.type), ["daily"]);
+  eq(filterTimeline(list, { query: "焦り 急落" }).map((e) => e.type), ["buy"]);
+});
+test("日記: カレンダーは月曜始まりで、日ごとの件数を数える", () => {
+  const list = timeline(diaryPositions, diaryTrades, diaryDailies);
+  const weeks = monthGrid("2026-11", list);
+  eq(weeks[0].slice(0, 7).map((c) => c && c.day), [null, null, null, null, null, null, 1]); // 2026-11-01 は日曜
+  const all = weeks.flat().filter(Boolean);
+  eq([all.length, all.find((c) => c.date === "2026-11-10").count, all.find((c) => c.date === "2026-11-02").count], [30, 2, 0]);
+  eq(weeks.every((w) => w.length === 7), true);
+  eq([shiftMonth("2026-01", -1), shiftMonth("2026-12", 1)], ["2025-12", "2027-01"]);
+});
+test("日記: 見送った銘柄のその後の値動き。値段がなければ出さない", () => {
+  eq(skippedMove({ closeAtNote: 1000 }, { close: 1100, date: "2026-11-20" }), { from: 1000, now: 1100, asOf: "2026-11-20", changePct: 10.000000000000009 });
+  eq(skippedMove({ name: "対象外" }, { close: 100 }), null);
+  eq(skippedMove({ closeAtNote: 1000 }, null), null);
+});
+test("日記: 入力チェック（日々の日記・振り返り）", () => {
+  eq(validateDaily({ id: "2026-11-10", mood: "退屈", ruleKept: "yes" }), []);
+  eq(validateDaily({ id: "", mood: "怒り", skipped: [{ reason: "x" }] }).length, 3);
+  eq(validateReview({ asPlanned: "partial", mood: "不安" }), []);
+  eq(validateReview({}).length, 1);
+});
+atest("日記: 取引の日記に、メモの追加・削除と振り返りを保存する", async () => {
+  db.useDatabase(`test-${Date.now()}-e`);
+  eq(await getTrade("p1"), { id: "p1", notes: [], tags: [] });
+  await saveTrade({ id: "p1", mood: "欲", confidence: 4, tags: ["x"] });
+  await addNote("p1", "2026-11-05", "  出来高が減った ");
+  await addNote("p1", "2026-11-03", "様子見");
+  let t = await getTrade("p1");
+  eq([t.mood, t.notes.map((n) => n.text)], ["欲", ["様子見", "出来高が減った"]]);
+  await deleteNote("p1", t.notes[0].id);
+  let threw = false;
+  try { await addNote("p1", "2026-11-05", " "); } catch { threw = true; }
+  eq(threw, true);
+  threw = false;
+  try { await saveReview("p1", { asPlanned: "たぶん" }); } catch { threw = true; }
+  eq(threw, true);
+  await saveReview("p1", { asPlanned: "no", improve: "損切りが遅い", mood: "不安" });
+  t = await getTrade("p1");
+  eq([t.notes.length, t.review.asPlanned, t.review.improve, Boolean(t.review.at), t.mood], [1, "no", "損切りが遅い", true, "欲"]);
+  eq(pendingReviews([{ id: "p1", sell: { date: "2026-11-10" } }], await allTrades()), []);
+});
+atest("日記: 画像は取引ごとに保存し、取引を消すと日記と画像も消える", async () => {
+  db.useDatabase(`test-${Date.now()}-f`);
+  await saveTrade({ id: "p1", mood: "欲" });
+  await addImage("p1", { type: "image/jpeg", data: new Uint8Array([1, 2, 3]).buffer });
+  await addImage("p2", { type: "image/jpeg", data: new Uint8Array([9]).buffer });
+  let threw = false;
+  try { await addImage("p1", { type: "image/jpeg", data: new ArrayBuffer(0) }); } catch { threw = true; }
+  eq(threw, true);
+  eq((await imagesOf("p1")).map((x) => [...new Uint8Array(x.data)]), [[1, 2, 3]]);
+  await deleteTradeDiary("p1");
+  eq([await db.get("trades", "p1"), (await imagesOf("p1")).length, (await imagesOf("p2")).length], [undefined, 0, 1]);
+});
+atest("日記: 日々の日記を保存・削除する（画像も消える）", async () => {
+  db.useDatabase(`test-${Date.now()}-g`);
+  await saveDaily({ id: "2026-11-10", mood: "退屈", ruleKept: "none", text: "見送り", skipped: [{ market: "jp", code: "6758", closeAtNote: 3000 }] });
+  await addImage("2026-11-10", { type: "image/png", data: new Uint8Array([5]).buffer });
+  eq((await getDaily("2026-11-10")).skipped[0].closeAtNote, 3000);
+  let threw = false;
+  try { await saveDaily({ id: "11/10" }); } catch { threw = true; }
+  eq(threw, true);
+  await deleteDaily("2026-11-10");
+  eq([await getDaily("2026-11-10"), (await imagesOf("2026-11-10")).length], [undefined, 0]);
 });
 
 // 1件ずつ時間を区切って実行する（止まったままにならないように）

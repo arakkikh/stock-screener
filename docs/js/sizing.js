@@ -115,7 +115,7 @@ export function portfolioRisk(open, { capitalJpy: capital, usdjpy, cfg, info }) 
     for (const r of rows) for (const key of [keyOf(r)].flat()) map.set(key, (map.get(key) ?? 0) + r.valueJpy);
     return [...map.entries()].map(([name, valueJpy]) => ({ name, valueJpy, pct: share(valueJpy) })).sort((a, b) => b.valueJpy - a.valueJpy);
   };
-  const byStock = group((r) => `${r.pos.name}（${r.pos.code}）`);
+  const byStock = group((r) => (r.pos.code ? `${r.pos.name}（${r.pos.code}）` : r.pos.name));
   const bySector = group((r) => r.sector);
   const byTheme = group((r) => r.themes);
   const byMarket = group((r) => (r.pos.market === "us" ? "米国株（ドル）" : "日本株（円）"));

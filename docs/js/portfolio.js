@@ -10,6 +10,8 @@ import { riskHTML, settingsHTML, saveSettingsFromForm } from "./riskview.js";
 import { VIOLATIONS, SWITCH_REASON, autoViolations, hasViolation } from "./stats.js";
 import { statsHTML } from "./statsview.js";
 import { methodsHTML } from "./methodsview.js";
+import { planFieldsHTML, applyPlanDefaults, markPlanEdited, readPlan, saveEntryJournal } from "./diaryview.js";
+import { ASSET_TYPES, envSnapshot, deleteTradeDiary, allTrades, pendingReviews } from "./diary.js";
 import { LINKED, loadMethods, migratePositions, methodsCache, activeMethods, methodName, currentMethodId, switchMethod, applicableViolations, checklistOf, hasRules } from "./methods.js";
 
 const KEY = "positions";
@@ -27,6 +29,9 @@ function lookup(pos) {
   if (pos.reason === "mo" || pos.kind === "momentum") return { stock: momentum ?? contrarian, momentum: Boolean(momentum) };
   return { stock: contrarian ?? momentum, momentum: !contrarian && Boolean(momentum) };
 }
+
+// 株数（投資信託などは小数の口数もある）
+const qtyText = (pos) => (Number.isInteger(pos.qty) ? `${number(pos.qty, 0)}${pos.asset === "fund" ? "口" : "株"}` : `${pos.qty}${pos.asset === "fund" ? "口" : ""}`);
 
 const yen = (value) => (value == null ? "—" : `${value < 0 ? "−" : value > 0 ? "+" : ""}${Math.abs(Math.round(value)).toLocaleString("ja-JP")}円`);
 const money = (value, market) => (market === "us" ? `${value < 0 ? "−" : value > 0 ? "+" : ""}$${number(Math.abs(value), 2)}` : yen(value));
@@ -137,16 +142,16 @@ function openCardHTML(pos) {
     .join("");
   return `<section class="card" data-pos="${esc(pos.id)}">
     <div class="detail-head">
-      <div><div class="small muted">${esc(pos.code)}　${d.label}</div>
-        <h2><a href="#${pos.market}/${momentum ? "m/" : ""}${encodeURIComponent(pos.code)}">${esc(pos.name)}</a></h2></div>
+      <div><div class="small muted">${esc(pos.code)}　${d.label}${pos.manual ? `　${esc(ASSET_TYPES[pos.asset] ?? "")}（手入力）` : ""}</div>
+        <h2>${stock ? `<a href="#${pos.market}/${momentum ? "m/" : ""}${encodeURIComponent(pos.code)}">${esc(pos.name)}</a>` : esc(pos.name)}</h2></div>
       <div class="num" style="text-align:right">${
         stock
           ? `<div><strong>${price(stock.close, pos.market)}</strong></div>
              <div class="${signClass(gain)}">${pct(gain)}（${money(amount, pos.market)}）</div>`
-          : `<div class="muted small">対象銘柄から外れたため現在値なし</div>`
+          : `<div class="muted small">${pos.manual ? "アプリの対象外のため現在値なし" : "対象銘柄から外れたため現在値なし"}</div>`
       }</div>
     </div>
-    <p class="small">買い: ${shortDate(pos.buyDate)}　${price(pos.buyPrice, pos.market)} × ${number(pos.qty, 0)}株<br>
+    <p class="small">買い: ${shortDate(pos.buyDate)}　${price(pos.buyPrice, pos.market)} × ${qtyText(pos)}<br>
       ${methodLine(pos, d.config)}</p>
     ${alerts}
     <div class="pos-risk">
@@ -166,6 +171,7 @@ function openCardHTML(pos) {
     <div class="actions">
       <button type="button" data-pf="toggle-close">決済を記録する</button>
       <button type="button" data-pf="toggle-switch">手法を変える</button>
+      <a class="btn" href="#diary/t/${encodeURIComponent(pos.id)}">日記</a>
       <button type="button" data-pf="delete">削除</button>
     </div>
     <form class="form" data-pf-form="switch" hidden>
@@ -292,8 +298,9 @@ function closedHTML(closed) {
       const off = !p.sell.noRules && (p.sell.reason.startsWith("ルール外") || hasViolation(p.sell));
       return `<details class="closed" data-pos="${esc(p.id)}">
         <summary><span>${shortDate(p.sell.date)}　${esc(p.name)}${off ? `　<span class="badge warn">ルール外</span>` : ""}</span>
+<span class="badge warn" data-review-badge="${esc(p.id)}" hidden>振り返り待ち</span>
           <span class="num ${signClass(value)}">${money(value, p.market)}</span></summary>
-        <p class="small">${shortDate(p.buyDate)} ${price(p.buyPrice, p.market)} → ${shortDate(p.sell.date)} ${price(p.sell.price, p.market)}　× ${number(p.qty, 0)}株
+        <p class="small">${shortDate(p.buyDate)} ${price(p.buyPrice, p.market)} → ${shortDate(p.sell.date)} ${price(p.sell.price, p.market)}　× ${qtyText(p)}
           （${pct((p.sell.price / p.buyPrice - 1) * 100)}）<br>
           ${methodLine(p, d.config)}<br>売った理由: ${esc(p.sell.reason)}${p.sell.note ? `<br>ひとこと: ${esc(p.sell.note)}` : ""}${
             p.sell.methodHeld === "changed" ? `<br><span class="badge warn">買ったときと違う考え方で持ち続けた</span>` : ""}</p>
@@ -301,7 +308,7 @@ function closedHTML(closed) {
         ${p.sell.noRules ? `<p class="small muted">ルールが登録されていない手法のため、ルール違反の判定はしていません。</p>` : `<p class="small muted">ルールの確認（あとから直せます）</p>
         ${violationChecks(p.sell.violations, true, p.sell.violationKeys ?? Object.keys(VIOLATIONS))}
         ${p.sell.checks?.length ? checklistHTML(p.sell.checks) : ""}`}
-        <div class="actions"><button type="button" data-pf="delete">この記録を削除</button></div>
+        <div class="actions"><a class="btn" href="#diary/t/${encodeURIComponent(p.id)}">日記・振り返り</a><button type="button" data-pf="delete">この記録を削除</button></div>
       </details>`;
     });
   return rows.join("");
@@ -321,6 +328,7 @@ export function renderPortfolio(app, context) {
     <section class="card small"><h2>守るルール</h2>${PRINCIPLES}</section>
     <h3>保有中（${open.length}）</h3>
     ${open.length ? open.map(openCardHTML).join("") : `<p class="muted small pad">保有中のポジションはありません。銘柄の詳細画面の「ポジションを登録」から追加できます。</p>`}
+    <div class="actions"><a class="btn" href="#portfolio/manual">対象外の銘柄を手入力で登録（小型株・ETF・投資信託など）</a></div>
     <h3>決済済み（${closed.length}）</h3>
     <section class="card">${closedHTML(closed)}</section>
     <section class="card">
@@ -333,6 +341,16 @@ export function renderPortfolio(app, context) {
       </div>
     </section>`;
   window.scrollTo(0, 0);
+  // 振り返りがまだの決済に印を付ける（日記はブラウザ内のデータベースから読む）
+  if (closed.length)
+    allTrades()
+      .then((trades) => {
+        for (const p of pendingReviews(closed, trades)) {
+          const badge = app.querySelector(`[data-review-badge="${CSS.escape(p.id)}"]`);
+          if (badge) badge.hidden = false;
+        }
+      })
+      .catch(() => {});
 }
 
 export function renderStats(app, context, indexes) {
@@ -464,6 +482,9 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
         <label for="pf-basis">根拠は何か</label><textarea id="pf-basis" rows="2"></textarea>
         <label for="pf-lose">何が起きたら負けか</label><textarea id="pf-lose" rows="2"></textarea>
 
+        ${planFieldsHTML(defaultMethod)}
+        <div id="pf-caution"></div>
+
         <div id="pf-errors"></div>
         <div class="actions"><button type="submit" class="primary">登録する</button></div>
       </form>
@@ -485,7 +506,10 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     }
     document.getElementById("pf-memo-title").textContent = linked ? "理由メモ（3つとも必須）" : "理由メモ（任意）";
     document.getElementById("pf-method-rules").textContent = method ? (hasRules(method) ? "" : "この手法はルールが登録されていないため、決済時のルール違反の判定はしません。") : "";
+    applyPlanDefaults(form, method);
     updateReasonFields(d, chart);
+    document.getElementById("pl-target-box").hidden = val("pf-reason") === "c1";
+    entryCaution(form);
   };
   applyMethod();
   const sizer = mountSizer(document.getElementById("pf-sizer"), {
@@ -499,6 +523,9 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
   });
   form.addEventListener("input", (event) => {
     if (event.target.id === "pf-target") event.target.dataset.edited = "1";
+    markPlanEdited(event);
+    if (event.target.name === "pl-mood" || event.target.name === "pl-confidence") entryCaution(form);
+    if (event.target.id === "pf-reason") document.getElementById("pl-target-box").hidden = val("pf-reason") === "c1";
     if (event.target.id === "pf-method") {
       applyMethod();
       sizer.refresh();
@@ -506,10 +533,11 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     if (event.target.id === "pf-date" || event.target.id === "pf-reason") updateReasonFields(d, chart);
     if (["pf-price", "pf-reason", "pf-aim"].includes(event.target.id)) sizer.refresh();
   });
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const reason = val("pf-reason");
     const method = methodOf(val("pf-method"));
+    const { plan, journal } = readPlan(form);
     const pos = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       market, code, name: s.name, kind, methodId: method?.id ?? "none",
@@ -522,7 +550,7 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     if (reason === "c1") pos.target = num("pf-target");
     if (reason === "c3") pos.aim = val("pf-aim");
     if (reason === "theme") pos.deadline = val("pf-deadline");
-    if (reason === "other") pos.plan = { take: method?.rules?.take ?? "", stop: method?.rules?.stop ?? "" }; // 登録時の手法のルールの写し
+    pos.plan = plan; // 計画（手法のルールを初期値にして、自分で書き換えたもの）
     pos.stop0 = pos.stop; // 登録時の損切り価格（成績の R倍数 の 1R に使う。あとで損切り価格を動かしても変えない）
     const errors = validatePosition(pos);
     if (errors.length) {
@@ -530,6 +558,142 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
       return;
     }
     savePositions([...loadPositions(), pos]);
+    await recordEntry(pos, journal);
+    location.hash = "#portfolio";
+  });
+}
+
+
+// 買う登録のときの「行動のクセ」の注意（フェーズ9C で中身を入れる）
+let cautionFn = null;
+export const setEntryCaution = (fn) => (cautionFn = fn);
+function entryCaution(form) {
+  const box = form.querySelector("#pf-caution");
+  if (!box || !cautionFn) return;
+  const pick = (name) => form.querySelector(`input[name="${name}"]:checked`)?.value ?? "";
+  Promise.resolve(cautionFn({ methodId: val("pf-method"), mood: pick("pl-mood"), confidence: pick("pl-confidence") ? Number(pick("pl-confidence")) : null, positions: loadPositions() }))
+    .then((html) => (box.innerHTML = html || ""))
+    .catch(() => (box.innerHTML = ""));
+}
+
+// 登録した日の相場環境・市場の状態・点灯していたシグナルと、気分・自信度・タグを日記に記録する。
+// 取れないものは空にする。記録に失敗しても登録そのものは残す
+async function recordEntry(pos, journal) {
+  try {
+    const [regime, health] = await Promise.all([
+      getJSON(`data/${pos.market}_regime.json`).catch(() => null),
+      getJSON(`data/${pos.market}_health.json`).catch(() => null),
+    ]);
+    const code = String(pos.code || "").toUpperCase();
+    const stock = code ? ctx.markets[pos.market]?.stocks.find((x) => x.code.toUpperCase() === code) ?? null : null;
+    const momentum = code ? ctx.momentum?.[pos.market]?.stocks.find((x) => x.code.toUpperCase() === code) ?? null : null;
+    await saveEntryJournal(pos.id, journal, envSnapshot({ date: pos.buyDate, regime, health, stock, momentum }));
+  } catch (err) {
+    console.warn("日記を保存できませんでした", err);
+  }
+}
+
+// アプリの対象外の銘柄（小型株・ETF・投資信託など）を手入力で登録する
+export function renderManualPosition(app, context) {
+  ctx = context;
+  const methods = activeMethods(methodsCache());
+  const defaultMethod = methods.find((m) => m.id === "own") ?? methods[0];
+  const cfg = ctx.markets.jp.config;
+  app.innerHTML = `
+    <a class="btn back" href="#portfolio">← 保有・記録へ</a>
+    <section class="card">
+      <h2>対象外の銘柄を手入力で登録</h2>
+      <p class="small muted">アプリの対象に入っていない小型株・ETF・投資信託なども、成績と日記に入れられます。現在値や自動のシグナル判定は出ません。</p>
+      <form class="form" id="pf-new" novalidate>
+        <div class="grid2">
+          <div><label for="pf-market">市場</label><select id="pf-market"><option value="jp">日本（円）</option><option value="us">米国（ドル）</option></select></div>
+          <div><label for="pf-asset">種類</label><select id="pf-asset">${Object.entries(ASSET_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+          <div><label for="pf-code">コード（任意）</label><input type="text" id="pf-code" autocapitalize="characters" placeholder="例: 1306"></div>
+          <div><label for="pf-name">名前</label><input type="text" id="pf-name" placeholder="例: TOPIX連動ETF"></div>
+          <div><label for="pf-date">買った日</label><input type="date" id="pf-date" value="${todayISO()}"></div>
+          <div><label for="pf-price">買値（1株・1口あたり）</label><input type="number" id="pf-price" step="any" inputmode="decimal"></div>
+          <div><label for="pf-qty">数量（株数・口数）</label><input type="number" id="pf-qty" step="any" inputmode="decimal"></div>
+          <div><label for="pf-stop">損切り価格（任意）</label><input type="number" id="pf-stop" step="any" inputmode="decimal"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="pf-margin"><span>信用取引で買った</span></label>
+        <label for="pf-method">手法</label>
+        <select id="pf-method">${methods.map((m) => `<option value="${esc(m.id)}" ${m === defaultMethod ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+        <p class="small muted" id="pf-method-rules"></p>
+        <div id="pf-reason-box">
+          <label for="pf-reason">細かい分類（買った理由）</label>
+          <select id="pf-reason"></select>
+        </div>
+        <div data-for="c1" hidden><label for="pf-target">利確の水準（この値段まで戻したら利確）</label><input type="number" id="pf-target" step="any" inputmode="decimal"></div>
+        <div data-for="c3" hidden><label for="pf-aim">どちらを狙って買いましたか</label>
+          <select id="pf-aim"><option value="">選んでください</option><option value="2">−2σ 狙い</option><option value="3">−3σ 狙い</option></select></div>
+        <div data-for="theme" hidden><label for="pf-deadline">手仕舞いの期限（自分で決める）</label><input type="date" id="pf-deadline"></div>
+        <h3 id="pf-memo-title">理由メモ（任意）</h3>
+        <label for="pf-why">なぜこの銘柄か</label><textarea id="pf-why" rows="2"></textarea>
+        <label for="pf-basis">根拠は何か</label><textarea id="pf-basis" rows="2"></textarea>
+        <label for="pf-lose">何が起きたら負けか</label><textarea id="pf-lose" rows="2"></textarea>
+        ${planFieldsHTML(defaultMethod)}
+        <div id="pf-caution"></div>
+        <div id="pf-errors"></div>
+        <div class="actions"><button type="submit" class="primary">登録する</button></div>
+      </form>
+    </section>`;
+  window.scrollTo(0, 0);
+  const form = document.getElementById("pf-new");
+  const showReason = () => {
+    const reason = val("pf-reason");
+    for (const el of form.querySelectorAll("[data-for]")) el.hidden = el.dataset.for !== reason;
+    document.getElementById("pl-target-box").hidden = reason === "c1";
+  };
+  const applyMethod = () => {
+    const method = methodOf(val("pf-method"));
+    const linked = method?.linked ? LINKED[method.linked] : null;
+    const select = document.getElementById("pf-reason");
+    document.getElementById("pf-reason-box").hidden = !linked;
+    select.innerHTML = linked
+      ? `<option value="">選んでください</option>${linked.reasons.map((k) => `<option value="${k}">${esc(reasonLabel(k, cfg))}</option>`).join("")}`
+      : `<option value="other" selected>other</option>`;
+    if (linked?.kind === "momentum") select.value = "mo";
+    document.getElementById("pf-memo-title").textContent = linked ? "理由メモ（3つとも必須）" : "理由メモ（任意）";
+    document.getElementById("pf-method-rules").textContent = method && !hasRules(method) ? "この手法はルールが登録されていないため、決済時のルール違反の判定はしません。" : "";
+    applyPlanDefaults(form, method);
+    showReason();
+    entryCaution(form);
+  };
+  applyMethod();
+  form.addEventListener("input", (event) => {
+    markPlanEdited(event);
+    if (event.target.id === "pf-method") applyMethod();
+    if (event.target.id === "pf-reason") showReason();
+    if (event.target.name === "pl-mood" || event.target.name === "pl-confidence") entryCaution(form);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const reason = val("pf-reason");
+    const method = methodOf(val("pf-method"));
+    const { plan, journal } = readPlan(form);
+    const market = val("pf-market");
+    const pos = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      market, code: val("pf-code").trim().toUpperCase(), name: val("pf-name").trim(), kind: reason === "mo" ? "momentum" : "contrarian",
+      manual: true, asset: val("pf-asset"), methodId: method?.id ?? "none",
+      buyDate: val("pf-date"), buyPrice: num("pf-price"), qty: num("pf-qty"), reason,
+      margin: document.getElementById("pf-margin").checked, sector: "", themes: [],
+      memo: { why: val("pf-why").trim(), basis: val("pf-basis").trim(), lose: val("pf-lose").trim() },
+      plan, badNews: false, createdAt: new Date().toISOString(),
+    };
+    if (val("pf-stop") !== "") pos.stop = num("pf-stop");
+    if (reason === "c1") pos.target = num("pf-target");
+    if (reason === "c3") pos.aim = val("pf-aim");
+    if (reason === "theme") pos.deadline = val("pf-deadline");
+    if (pos.stop !== undefined) pos.stop0 = pos.stop;
+    const errors = validatePosition(pos);
+    if (!pos.name) errors.unshift("名前を入力してください。");
+    if (errors.length) {
+      document.getElementById("pf-errors").innerHTML = `<div class="alert danger">${errors.map(esc).join("<br>")}</div>`;
+      return;
+    }
+    savePositions([...loadPositions(), pos]);
+    await recordEntry(pos, journal);
     location.hash = "#portfolio";
   });
 }
@@ -562,7 +726,7 @@ export function initPortfolio(app, rerender, loader) {
       if (!confirm("この記録を削除します。元に戻せません。よろしいですか？")) return;
       const id = idOf(el);
       savePositions(loadPositions().filter((p) => p.id !== id));
-      rerender();
+      deleteTradeDiary(id).catch(() => {}).then(rerender);
     } else if (action === "toggle-switch") {
       const form = el.closest("[data-pos]").querySelector("[data-pf-form='switch']");
       form.hidden = !form.hidden;

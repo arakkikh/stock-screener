@@ -37,4 +37,4 @@ def test_javascript_logic():
         server.shutdown()
     assert errors == []
     assert results["failed"] == []
-    assert results["passed"] >= 107
+    assert results["passed"] >= 119
