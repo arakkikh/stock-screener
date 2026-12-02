@@ -154,7 +154,7 @@ export async function loadMethods() {
     if (add.length) await db.putMany("methods", add);
     await db.put("meta", { id: "methodsSeeded", at: now });
   }
-  cache = await db.getAll("methods");
+  cache = (await db.getAll("methods")).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   return cache;
 }
 
