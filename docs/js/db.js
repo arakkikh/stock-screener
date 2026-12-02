@@ -9,7 +9,7 @@ const VERSION = 1;
 //   methods   … 手法
 //   trades    … 取引ごとの日記（保有・記録の id と同じ id）
 //   daily     … 日々の日記（id は日付 YYYY-MM-DD）
-//   images    … 添付画像（Blob）
+//   images    … 添付画像（{ id, type, data: ArrayBuffer }。Blob はブラウザによって保存できないことがあるので使わない）
 //   templates … AI への質問テンプレート
 //   answers   … AI の回答の保存
 //   meta      … 初期データを入れたか、などの小さな設定
@@ -39,7 +39,7 @@ function open() {
         for (const name of STORES) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "id" });
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(failed(req.error));
       req.onblocked = () => reject(new Error("別のタブでこのアプリが開いているため、データベースを開けません。ほかのタブを閉じてください。"));
     });
     opening.catch(() => (opening = null));
@@ -47,14 +47,15 @@ function open() {
   return opening;
 }
 
+const failed = (err) => err || new Error("データベースの操作に失敗しました。");
 const done = (req) => new Promise((resolve, reject) => {
   req.onsuccess = () => resolve(req.result);
-  req.onerror = () => reject(req.error);
+  req.onerror = () => reject(failed(req.error));
 });
 const finished = (tx) => new Promise((resolve, reject) => {
   tx.oncomplete = () => resolve();
-  tx.onerror = () => reject(tx.error);
-  tx.onabort = () => reject(tx.error || new Error("保存を中止しました。"));
+  tx.onerror = () => reject(failed(tx.error));
+  tx.onabort = () => reject(failed(tx.error));
 });
 
 export async function getAll(store) {

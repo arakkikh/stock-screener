@@ -47,26 +47,25 @@ export function importAll(payload) {
 
 // ------------------------------------------------------------ 日記・手法・画像も含めたバックアップ（フェーズ9）
 // localStorage の中身に加えて、IndexedDB（db.js）の中身も入れる。画像は入れるかどうかを選べる。
-const toBase64 = async (blob) => {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+// 画像（ArrayBuffer）と文字列（base64）の変換
+const toBase64 = (buffer) => {
+  const bytes = new Uint8Array(buffer);
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text);
 };
-const fromBase64 = (b64, type) => {
+const fromBase64 = (b64) => {
   const text = atob(b64);
   const bytes = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  return new Blob([bytes], { type });
+  return bytes.buffer;
 };
 
 export async function exportBackup({ images = true } = {}) {
   const base = exportAll();
   const diary = await db.dumpAll(images ? [] : ["images"]);
   if (images) {
-    diary.images = await Promise.all(
-      diary.images.map(async ({ blob, ...rest }) => ({ ...rest, type: blob?.type || rest.type || "", base64: blob ? await toBase64(blob) : "" })),
-    );
+    diary.images = diary.images.map(({ data, ...rest }) => ({ ...rest, base64: data ? toBase64(data) : "" }));
   }
   return { ...base, version: 2, diary, imagesIncluded: images };
 }
@@ -86,7 +85,7 @@ export async function importBackup(payload) {
   if (!payload.diary) return;
   const diary = { ...payload.diary };
   if (payload.imagesIncluded && Array.isArray(diary.images)) {
-    diary.images = diary.images.map(({ base64, ...rest }) => ({ ...rest, blob: fromBase64(base64 || "", rest.type || "") }));
+    diary.images = diary.images.map(({ base64, ...rest }) => ({ ...rest, data: fromBase64(base64 || "") }));
   } else {
     delete diary.images;
   }

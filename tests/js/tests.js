@@ -761,7 +761,7 @@ atest("バックアップ: 手法・日記・画像を含めて元に戻る。�
   await loadMethods();
   store.set("positions", [{ id: "p1", methodId: "own" }]);
   await db.put("trades", { id: "p1", mood: "焦り" });
-  await db.put("images", { id: "img1", tradeId: "p1", blob: new Blob([new Uint8Array([1, 2, 250])], { type: "image/png" }) });
+  await db.put("images", { id: "img1", tradeId: "p1", type: "image/png", data: new Uint8Array([1, 2, 250]).buffer });
   const withImages = JSON.parse(JSON.stringify(await exportBackup({ images: true })));
   const noImages = JSON.parse(JSON.stringify(await exportBackup({ images: false })));
   eq([withImages.version, withImages.imagesIncluded, withImages.diary.images.length, withImages.diary.methods.length], [2, true, 1, 7]);
@@ -773,7 +773,7 @@ atest("バックアップ: 手法・日記・画像を含めて元に戻る。�
   eq(store.get("positions"), [{ id: "p1", methodId: "own" }]);
   eq((await db.get("trades", "p1")).mood, "焦り");
   const img = await db.get("images", "img1");
-  eq([img.blob.type, [...new Uint8Array(await img.blob.arrayBuffer())]], ["image/png", [1, 2, 250]]);
+  eq([img.type, [...new Uint8Array(img.data)]], ["image/png", [1, 2, 250]]);
   // 画像なしのファイルを読み込んでも、今ある画像は残る
   await db.put("trades", { id: "p1", mood: "落ち着き" });
   await importBackup(noImages);
@@ -802,7 +802,7 @@ atest("バックアップ: 日記のない古いファイルでは手法・日�
 const limit = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error(`${ms / 1000}秒以内に終わりませんでした`)), ms));
 for (const [name, fn] of asyncTests) {
   document.getElementById("out").textContent = `実行中: ${name}`;
-  try { await Promise.race([fn(), limit(5000)]); results.passed++; } catch (err) { results.failed.push(`${name}: ${err?.message ?? err}`); }
+  try { await Promise.race([fn(), limit(5000)]); results.passed++; } catch (err) { results.failed.push(`${name}: ${err?.name ?? ""} ${err?.message ?? err} ${err?.stack ?? ""}`.slice(0, 600)); }
 }
 db.useDatabase(db.DB_NAME);
 
