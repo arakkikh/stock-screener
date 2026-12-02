@@ -38,3 +38,18 @@ def test_sizing_lot_differs_by_market():
 
 def test_stats_min_samples_is_positive():
     assert load_thresholds("jp")["stats"]["min_samples"] >= 1
+
+
+def test_diary_defaults_in_screen_code_match_thresholds():
+    # 画面のコード（advice.js）は、データの更新前でも動くように同じ値を持っている。食い違っていないこと
+    import re
+    from pathlib import Path
+
+    diary = load_thresholds("jp")["diary"]
+    text = (Path(__file__).resolve().parent.parent / "docs" / "js" / "advice.js").read_text(encoding="utf-8")
+    block = text[text.index("export const DIARY_DEFAULTS"):text.index("export function diaryConfig")]
+    for key, value in diary["advice"].items():
+        assert re.search(rf"\b{key}: {re.escape(str(value))},", block), f"advice.js の {key} が {value} ではありません"
+    for site in diary["ai_sites"]:
+        assert f'name: "{site["name"]}", url: "{site["url"]}"' in block
+        assert site["url"].startswith("https://")

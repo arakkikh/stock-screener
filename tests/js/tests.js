@@ -19,6 +19,9 @@ import {
   parseTags, envSnapshot, envText, targetOf, pendingReviews, timeline, filterTimeline, monthGrid, shiftMonth, skippedMove, validateDaily, validateReview,
   getTrade, saveTrade, addNote, deleteNote, saveReview, saveDaily, getDaily, deleteDaily, deleteTradeDiary, imagesOf, addImage, allTrades,
 } from "../../docs/js/diary.js";
+import {
+  DIARY_DEFAULTS, diaryConfig, adviceTrades, findPatterns, streakBefore, weekStart, periodRange, shiftPeriod, periodReview, entryCaution, methodRows, evidence,
+} from "../../docs/js/advice.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
 
 const results = { passed: 0, failed: [] };
@@ -919,6 +922,121 @@ atest("日記: 日々の日記を保存・削除する（画像も消える）",
   eq(threw, true);
   await deleteDaily("2026-11-10");
   eq([await getDaily("2026-11-10"), (await imagesOf("2026-11-10")).length], [undefined, 0]);
+});
+
+// ---- アドバイス（フェーズ9C） ----
+// 決済済みの取引を作る。ret は損益率（%）、days は保有日数
+let advSeq = 0;
+function advPos({ method = "choruko", ret = 5, days = 5, buy = "2026-01-05", mood = null, confidence = null, target = null, viol = false, switched = false, qty = 100, regime = null } = {}) {
+  const id = `adv${++advSeq}`;
+  const buyDate = buy;
+  const d = new Date(`${buy}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  const pos = {
+    id, market: "jp", code: "1", name: "x", methodId: method, buyDate, buyPrice: 1000, qty, reason: target ? "other" : "c2",
+    plan: target ? { target } : undefined,
+    sell: { date: d.toISOString().slice(0, 10), price: 1000 * (1 + ret / 100), fee: 0, reason: "x", violations: viol ? { earnings: true } : {}, methodHeld: switched ? "changed" : "same" },
+  };
+  const journal = { id, mood, confidence, env: regime ? { regime: { key: regime, label: regime === "up" ? "上昇" : "下落" } } : null };
+  return { pos, journal };
+}
+const advBuild = (list) => adviceTrades(list.map((x) => x.pos), list.map((x) => x.journal), 150);
+const advDays = (start, step) => { const d = new Date(`${start}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + step); return d.toISOString().slice(0, 10); };
+
+test("アドバイス: config の diary がなければ初期値を使い、ある値だけ上書きする", () => {
+  eq(diaryConfig(null).advice.min_trades, DIARY_DEFAULTS.advice.min_trades);
+  const c = diaryConfig({ diary: { advice: { min_trades: 8 }, ai_sites: [{ name: "X", url: "https://x.example/" }, { name: "bad", url: "javascript:alert(1)" }] } });
+  eq([c.advice.min_trades, c.advice.reliable_trades, c.ai_sites.map((s) => s.name)], [8, DIARY_DEFAULTS.advice.reliable_trades, ["X"]]);
+});
+test("アドバイス: 取引に日記の気分・自信度・環境と、利確目標の手前で売ったかを合わせる", () => {
+  const [t] = advBuild([advPos({ mood: "焦り", confidence: 4, target: 1200, ret: 10, regime: "up" })]);
+  eq([t.mood, t.confidence, t.regime, t.target, t.beforeTarget, t.invest], ["焦り", 4, "up", 1200, true, 100000]);
+  eq(evidence([t]), "勝率100%（1件、損益+10,000円）");
+});
+test("アドバイス: 件数が少ない切り口は出さない（最低件数は仮置き）", () => {
+  const list = advBuild([advPos({ method: "own", ret: -5 }), advPos({ method: "own", ret: -5 }), advPos({ ret: 5 }), advPos({ ret: 5 })]);
+  eq(findPatterns(list).filter((p) => p.key.startsWith("method:")).length, 0);
+});
+test("アドバイス: 手法別の得意・苦手を、件数・勝率・損益つきで出す。10件未満は参考値", () => {
+  const list = advBuild([
+    ...Array.from({ length: 6 }, (_, i) => advPos({ method: "minervini", ret: i < 5 ? 8 : -4, buy: advDays("2026-01-05", i * 7) })),
+    ...Array.from({ length: 6 }, (_, i) => advPos({ method: "none", ret: i < 1 ? 3 : -6, buy: advDays("2026-01-06", i * 7) })),
+  ]);
+  const ps = findPatterns(list, { nameOf: (id) => ({ minervini: "ミネルヴィニ式", none: "手法なし" })[id] });
+  const good = ps.find((p) => p.key === "method:minervini"), bad = ps.find((p) => p.key === "method:none");
+  eq([good.tone, good.title, good.few], ["good", "得意な手法: ミネルヴィニ式", true]);
+  eq(good.fact.startsWith("勝率83%（6件、損益+"), true);
+  eq([bad.tone, bad.title], ["bad", "「手法なし」の取引は成績が悪い"]);
+});
+test("アドバイス: 損切りの遅れ（負けを勝ちより長く持つ）", () => {
+  const list = advBuild([
+    ...Array.from({ length: 3 }, (_, i) => advPos({ ret: 5, days: 4, buy: advDays("2026-02-02", i * 7) })),
+    ...Array.from({ length: 3 }, (_, i) => advPos({ ret: -5, days: 12, buy: advDays("2026-02-03", i * 7) })),
+  ]);
+  const p = findPatterns(list).find((x) => x.key === "late-stop");
+  eq(p.fact, "負けトレードの平均保有日数は12日（3件、損益−15,000円）、勝ちトレードは4日（3件）。");
+  const even = advBuild([...Array.from({ length: 3 }, () => advPos({ ret: 5, days: 10 })), ...Array.from({ length: 3 }, () => advPos({ ret: -5, days: 10 }))]);
+  eq(findPatterns(even).some((x) => x.key === "late-stop"), false);
+});
+test("アドバイス: 利確目標の手前で売ることが多い", () => {
+  const list = advBuild(Array.from({ length: 5 }, (_, i) => advPos({ method: "own", ret: 5, target: i < 4 ? 1100 : 1040, buy: advDays("2026-03-02", i * 7) })));
+  const p = findPatterns(list).find((x) => x.key === "early-take");
+  eq(p.fact.startsWith("利確目標を決めていた勝ちトレード5件のうち4件（80%）"), true);
+});
+test("アドバイス: 連敗の直後の取引（成績とロット）", () => {
+  const seq = [];
+  // 負け2つ → 直後に大きいロットで買って負け、を繰り返す
+  for (let k = 0; k < 5; k++) {
+    const base = advDays("2026-01-05", k * 30);
+    seq.push(advPos({ ret: -3, days: 1, buy: base }), advPos({ ret: -3, days: 1, buy: advDays(base, 2) }), advPos({ ret: -5, days: 1, buy: advDays(base, 5), qty: 300 }));
+    seq.push(advPos({ ret: 6, days: 1, buy: advDays(base, 10) }), advPos({ ret: 6, days: 1, buy: advDays(base, 12) }));
+  }
+  const list = advBuild(seq);
+  eq(streakBefore(list, list[2]), 2);
+  const p = findPatterns(list).find((x) => x.key === "after-streak");
+  eq(p.fact.includes("倍です"), true);
+});
+test("アドバイス: 気分・自信度・すり替え・ルール違反のコスト", () => {
+  const list = advBuild([
+    ...Array.from({ length: 5 }, (_, i) => advPos({ mood: "焦り", confidence: 5, ret: -4, viol: i < 3, switched: true, buy: advDays("2026-04-01", i * 7) })),
+    ...Array.from({ length: 5 }, (_, i) => advPos({ mood: "落ち着き", confidence: 3, ret: 4, buy: advDays("2026-04-02", i * 7) })),
+  ]);
+  const ps = findPatterns(list, { nameOf: () => "ちょる子式" });
+  const keys = ps.map((p) => p.key);
+  eq(["mood:焦り", "confidence:high", "switch", "violation-cost"].every((k) => keys.includes(k)), true);
+  eq(ps.find((p) => p.key === "violation-cost").fact.startsWith("違反のあった取引は3件、損益の合計は−12,000円（ちょる子式 −12,000円（3件））"), true);
+});
+test("アドバイス: 見送りの精度", () => {
+  const skips = Array.from({ length: 6 }, (_, i) => ({ closeAtNote: 100, now: i < 4 ? 90 : 110 }));
+  const p = findPatterns([], { skips }).find((x) => x.key === "skip");
+  eq(p.fact, "見送った銘柄6件のうち、その後に下がったのは4件（67%）。平均の値動きは-3.3%。");
+});
+test("アドバイス: 週は月曜始まり、月は1日〜末日。前後に動かせる", () => {
+  eq(weekStart("2026-12-02"), "2026-11-30");
+  eq(periodRange("week", "2026-12-02"), { from: "2026-11-30", to: "2026-12-06", label: "11/30〜12/6の週" });
+  eq(periodRange("month", "2026-02"), { from: "2026-02-01", to: "2026-02-28", label: "2026年2月" });
+  eq([shiftPeriod("week", "2026-12-02", -1), shiftPeriod("month", "2026-01", -1)], ["2026-11-23", "2025-12"]);
+});
+test("アドバイス: ふりかえりは期間の決済・守れたルール・パターン3つまで・次に意識すること1つ", () => {
+  const items = Array.from({ length: 6 }, (_, i) => advPos({ ret: i < 1 ? 5 : -5, days: i < 1 ? 2 : 9, buy: advDays("2026-05-04", i) }));
+  items[5].pos.sell.checks = [{ text: "決算前に手仕舞う", kept: false }, { text: "損失は1%まで", kept: true }];
+  const list = advBuild(items);
+  const r = periodReview(list, periodRange("month", "2026-05"), { dailies: [{ id: "2026-05-10", ruleKept: "yes" }, { id: "2026-06-01", ruleKept: "no" }] });
+  eq([r.total.n, r.rules.map((x) => `${x.text}:${x.kept}/${x.total}`), r.ruleDays], [6, ["決算前に手仕舞う:0/1", "損失は1%まで:1/1"], { kept: 1, broken: 0 }]);
+  eq(r.patterns.length <= 3 && r.patterns.length > 0, true);
+  eq(typeof r.next, "string");
+  const empty = periodReview(list, periodRange("month", "2025-01"), {});
+  eq([empty.total.n, empty.patterns.length, empty.next], [0, 0, null]);
+});
+test("アドバイス: 買う登録のときの注意は1行。目立って悪い気分を優先し、なければ手法の勝率", () => {
+  const list = advBuild([
+    ...Array.from({ length: 5 }, () => advPos({ method: "own", mood: "焦り", ret: -4 })),
+    ...Array.from({ length: 5 }, () => advPos({ method: "own", mood: "落ち着き", ret: 4 })),
+  ]);
+  eq(entryCaution(list, { methodId: "own", mood: "焦り" }, { nameOf: () => "自己流" }), "「焦り」を選んだときの勝率は0%（5件、損益−20,000円）です。参考値です。");
+  eq(entryCaution(list, { methodId: "own", mood: "落ち着き" }, { nameOf: () => "自己流" }), "「自己流」のときの勝率は50%（10件、損益0円）です。");
+  eq(entryCaution(list, { methodId: "dividend" }), null);
+  eq(methodRows(list, () => "自己流")[0].n, 10);
 });
 
 // 1件ずつ時間を区切って実行する（止まったままにならないように）

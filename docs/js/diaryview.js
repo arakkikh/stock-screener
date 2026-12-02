@@ -2,6 +2,7 @@
 // 書いた内容・気分・画像は、この端末のブラウザ（IndexedDB）にだけ保存する。
 import { esc, price, pct, signClass, shortDate, todayISO } from "./format.js";
 import { methodsCache, activeMethods, methodName, ruleSummary, hasRules } from "./methods.js";
+import { diaryConfig, adviceTrades, periodReview, periodRange, shiftPeriod, entryCaution, yenText, DISCLAIMER } from "./advice.js";
 import {
   MOODS, HOLDINGS, AS_PLANNED, RULE_KEPT, parseTags, envText, targetOf, pendingReviews, timeline, filterTimeline, monthGrid, shiftMonth,
   skippedMove, getTrade, allTrades, allDailies, getDaily, saveTrade, addNote, deleteNote, saveReview, saveDaily, deleteDaily,
@@ -72,7 +73,7 @@ export async function saveEntryJournal(posId, journal, env) {
 
 // ------------------------------------------------------------ 共通
 
-const SUBNAV = [["", "一覧"], ["day", "今日の日記"]];
+const SUBNAV = [["", "一覧"], ["day", "今日の日記"], ["review", "ふりかえり"]];
 function subnavHTML(active) {
   return `<nav class="subnav">${SUBNAV.map(([key, label]) => `<a href="#diary${key ? "/" + key : ""}" class="${active === key ? "on" : ""}">${label}</a>`).join("")}</nav>`;
 }
@@ -317,6 +318,82 @@ export async function renderDaily(app, context, date = todayISO()) {
     ${d.updatedAt ? `<section class="card"><h3>画像</h3>${await imagesHTML(date)}</section>` : ""}
     <section class="card">${DIARY_NOTICE}</section>`;
   window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------ ふりかえり（フェーズ9C）
+
+const nameOf = (id) => methodName(methodsCache(), id);
+
+// 見送った銘柄と、今の値段（アプリの対象銘柄だけ）
+function skipsWithPrice(dailies) {
+  return dailies.flatMap((d) => (d.skipped ?? []).filter((s) => s.inUniverse && s.closeAtNote > 0).map((s) => ({ ...s, now: findStock(s.market, s.code)?.close ?? null })));
+}
+
+const ADVICE_LABELS = {
+  min_trades: "アドバイスに出す最低件数",
+  reliable_trades: "この件数未満は参考値",
+  win_rate_gap_pct: "勝率の差がこの%以上で「目立つ」",
+  hold_ratio: "負けの保有日数が勝ちのこの倍以上で「損切りの遅れ」",
+  early_take_ratio: "利確目標の手前で売った割合がこれ以上で「利益を伸ばせていない」",
+  losing_streak: "この回数以上の連敗の直後を見る",
+  size_up_ratio: "連敗の直後の買い金額がふだんのこの倍以上で「ロットが増えている」",
+  busy_week_trades: "同じ週にこの件数以上買うと「取引が多い週」",
+  caution_min_trades: "買う登録のときの注意を出す最低件数",
+};
+
+export function patternHTML(p) {
+  return `<div class="pattern ${p.tone}">
+    <div><strong>${esc(p.title)}</strong>${p.few ? ` <span class="badge tag">参考値</span>` : ""}</div>
+    <div class="small">${esc(p.fact)}</div>
+    <div class="small">次の一手: ${esc(p.next)}</div>
+  </div>`;
+}
+
+export async function renderReview(app, context, period = "week", anchor = null) {
+  ctx = context;
+  const cfg = diaryConfig(ctx.markets.jp.config);
+  const a = anchor ?? (period === "month" ? todayISO().slice(0, 7) : todayISO());
+  const range = periodRange(period, a);
+  const { trades: journals, dailies } = await loadAll();
+  const all = adviceTrades(ctx.positions, journals, ctx.fx?.usdjpy ?? null);
+  const r = periodReview(all, range, { cfg: cfg.advice, nameOf, dailies, journals, skips: skipsWithPrice(dailies) });
+  const base = `#diary/review/${period}`;
+  const rows = r.methods
+    .map((m) => `<tr><td>${esc(m.name)}${m.few ? ` <span class="badge tag">参考値</span>` : ""}</td><td class="num">${m.n}</td><td class="num">${m.win == null ? "—" : Math.round(m.win) + "%"}</td><td class="num ${signClass(m.pnlJpy)}">${yenText(m.pnlJpy)}</td></tr>`)
+    .join("");
+  app.innerHTML = `${subnavHTML("review")}
+    <section class="card">
+      <div class="seg"><a href="#diary/review/week" class="${period === "week" ? "on" : ""}">今週</a><a href="#diary/review/month" class="${period === "month" ? "on" : ""}">今月</a></div>
+      <div class="cal-head"><a class="btn" href="${base}/${shiftPeriod(period, a, -1)}">‹ 前</a><strong>${esc(range.label)}</strong><a class="btn" href="${base}/${shiftPeriod(period, a, 1)}">次 ›</a></div>
+      <div class="alert info">${esc(DISCLAIMER)}</div>
+      <p class="small">この期間: 決済 ${r.total.n}件（勝率 ${r.total.win == null ? "—" : Math.round(r.total.win) + "%"}、損益 <span class="${signClass(r.total.pnlJpy)}">${yenText(r.total.pnlJpy)}</span>）・買い ${r.bought}件・日々の日記 ${r.dailies}日</p>
+      ${r.next ? `<div class="next-focus"><span class="small muted">次に意識すること</span><br><strong>${esc(r.next)}</strong>${r.nextFrom === "review" ? `<br><span class="small muted">（振り返りに書いた「次に活かすこと」から）</span>` : ""}</div>` : ""}
+    </section>
+    <section class="card"><h3>手法別の成績（この期間に決済）</h3>
+      ${rows ? `<table class="bt"><tr><th>手法</th><th class="num">件数</th><th class="num">勝率</th><th class="num">損益</th></tr>${rows}</table><p class="small muted">金額は円換算。${cfg.advice.reliable_trades}件未満は参考値です。</p>` : `<p class="small muted">この期間に決済した取引はありません。</p>`}
+    </section>
+    <section class="card"><h3>ルールの守り方</h3>
+      ${r.rules.length ? `<ul class="plain small">${r.rules.map((x) => `<li>${x.kept === x.total ? "守れた" : "崩れた"}：${esc(x.text)}（${x.kept}/${x.total}回）</li>`).join("")}</ul>` : `<p class="small muted">この期間に、チェックリストで確認した決済はありません。</p>`}
+      ${r.total.violated ? `<p class="small">ルール違反のあった決済: ${r.total.violated}件</p>` : ""}
+      ${r.ruleDays.kept + r.ruleDays.broken ? `<p class="small">日々の日記: 守れた ${r.ruleDays.kept}日・守れなかった ${r.ruleDays.broken}日</p>` : ""}
+    </section>
+    <section class="card"><h3>目立つパターン（${cfg.advice.max_patterns}つまで）</h3>
+      ${r.patterns.length ? r.patterns.map(patternHTML).join("") : `<p class="small muted">まだ目立つパターンはありません。決済が${cfg.advice.min_trades}件以上たまった切り口から出てきます。</p>`}
+      <p class="small muted">パターンは、この期間の終わりまでの全部の記録から探しています。</p>
+    </section>
+    <section class="card"><details><summary class="small">判定の基準（仮置き）</summary>
+      <table class="kv small">${Object.entries(ADVICE_LABELS).map(([k, label]) => `<tr><td>${label}</td><td>${esc(String(cfg.advice[k]))}</td></tr>`).join("")}</table>
+      <p class="small muted">基準は仮置きです（config/thresholds.yaml の diary）。記録がたまったら見直します。</p></details>
+      ${DIARY_NOTICE}</section>`;
+  window.scrollTo(0, 0);
+}
+
+// 買う登録のときの注意（1行）。portfolio.js の登録画面から呼ぶ
+export async function cautionHTML({ methodId, mood, confidence, positions, context }) {
+  const cfg = diaryConfig(context?.markets?.jp?.config);
+  const trades = adviceTrades(positions, await allTrades(), context?.fx?.usdjpy ?? null);
+  const line = entryCaution(trades, { methodId, mood, confidence }, { cfg: cfg.advice, nameOf });
+  return line ? `<div class="alert info small">${esc(line)}<br><span class="muted">過去の自分の記録の集計です（基準は仮置き）。投資助言ではありません。</span></div>` : "";
 }
 
 // ------------------------------------------------------------ 画像の縮小

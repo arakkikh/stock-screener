@@ -302,3 +302,8 @@ table.dcal td i { display: block; font-style: normal; font-size: 11px; color: va
 .shot img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
 .skip-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
 @media (max-width: 420px) { #market-tabs a { font-size: 13px; letter-spacing: -0.03em; } }
+/* アドバイス（フェーズ9C） */
+.pattern { border-left: 4px solid var(--line); padding: 6px 10px; margin: 8px 0; }
+.pattern.good { border-left-color: var(--good); }
+.pattern.bad { border-left-color: var(--warn); }
+.next-focus { background: var(--chip); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }

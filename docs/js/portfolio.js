@@ -571,7 +571,7 @@ function entryCaution(form) {
   const box = form.querySelector("#pf-caution");
   if (!box || !cautionFn) return;
   const pick = (name) => form.querySelector(`input[name="${name}"]:checked`)?.value ?? "";
-  Promise.resolve(cautionFn({ methodId: val("pf-method"), mood: pick("pl-mood"), confidence: pick("pl-confidence") ? Number(pick("pl-confidence")) : null, positions: loadPositions() }))
+  Promise.resolve(cautionFn({ methodId: val("pf-method"), mood: pick("pl-mood"), confidence: pick("pl-confidence") ? Number(pick("pl-confidence")) : null, positions: loadPositions(), context: ctx }))
     .then((html) => (box.innerHTML = html || ""))
     .catch(() => (box.innerHTML = ""));
 }
