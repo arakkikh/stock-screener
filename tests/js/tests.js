@@ -798,8 +798,11 @@ atest("バックアップ: 日記のない古いファイルでは手法・日�
   store.remove("positions");
 });
 
+// 1件ずつ時間を区切って実行する（止まったままにならないように）
+const limit = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error(`${ms / 1000}秒以内に終わりませんでした`)), ms));
 for (const [name, fn] of asyncTests) {
-  try { await fn(); results.passed++; } catch (err) { results.failed.push(`${name}: ${err.message}`); }
+  document.getElementById("out").textContent = `実行中: ${name}`;
+  try { await Promise.race([fn(), limit(5000)]); results.passed++; } catch (err) { results.failed.push(`${name}: ${err?.message ?? err}`); }
 }
 db.useDatabase(db.DB_NAME);
 

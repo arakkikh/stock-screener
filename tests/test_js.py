@@ -25,7 +25,12 @@ def test_javascript_logic():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{server.server_address[1]}/tests/js/index.html")
-            page.wait_for_function("window.__results !== undefined", timeout=15000)
+            try:
+                page.wait_for_function("window.__results !== undefined", timeout=40000)
+            except Exception:
+                out = page.evaluate("document.getElementById('out')?.textContent")
+                browser.close()
+                raise AssertionError(f"JS テストが終わりませんでした: {out} / エラー: {errors}")
             results = page.evaluate("window.__results")
             browser.close()
     finally:
