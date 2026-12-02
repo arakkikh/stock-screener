@@ -78,16 +78,19 @@ def test_phase9_screens_fit_iphone_width():
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(base + "#portfolio")
             page.wait_for_selector("#app section", timeout=20000)
+            page.wait_for_load_state("networkidle")
             page.evaluate(SEED, code)
             screens = SCREENS + [(f"#portfolio/new/jp/{code}", "計画")]
-            for hash_, text in screens:
-                page.goto(base + hash_)
-                page.reload()
+            for i, (hash_, text) in enumerate(screens):
+                # 前の画面の読み込みが終わってから移る（途中で切ると WebKit が読み込み中断をエラーとして出すため）
+                page.wait_for_load_state("networkidle")
+                page.goto(f"{base}?s={i}{hash_}")
                 try:
                     page.wait_for_function("(t) => document.getElementById('app').textContent.includes(t)", arg=text, timeout=20000)
                 except Exception:
                     problems.append(f"{hash_}: 「{text}」が表示されません")
                     continue
+                page.wait_for_load_state("networkidle")
                 page.wait_for_timeout(300)
                 width = page.evaluate("document.documentElement.scrollWidth")
                 if width > WIDTH + 1:
