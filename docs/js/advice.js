@@ -39,6 +39,7 @@ const HOLD_BUCKETS = [[5, "5日以内"], [20, "6〜20日"], [60, "21〜60日"], 
 // ------------------------------------------------------------ 表示用の小さな部品（文字だけ）
 
 export const yenText = (v) => (v == null ? "—" : `${v < 0 ? "−" : v > 0 ? "+" : ""}${Math.abs(Math.round(v)).toLocaleString("ja-JP")}円`);
+const signedPct = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}%`);
 const pctText = (v) => (v == null ? "—" : `${Math.round(v)}%`);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
@@ -109,8 +110,11 @@ export function weekStart(iso) {
 //   tone … "good"（得意）／"bad"（苦手・クセ）／"info"
 //   nameOf … 手法の id から名前を返す関数
 //   skips … 見送った銘柄（{ closeAtNote, now }）の一覧（見送りの精度に使う）
-export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id) => id, skips = [] } = {}) {
+//   money … false にすると、金額（円）の代わりに損益率で書く（AIへの書き出しで実額を出さないとき）
+export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id) => id, skips = [], money = true } = {}) {
   const c = { ...DIARY_DEFAULTS.advice, ...cfg };
+  const amount = (list) => (money ? `損益${yenText(pnlOf(list))}` : `平均損益率${signedPct(mean(list.map((t) => t.ret)))}`);
+  const ev = (list) => `勝率${pctText(winOf(list))}（${list.length}件、${amount(list)}）`;
   const out = [];
   const add = (p) => out.push({ few: p.n < c.reliable_trades, ...p });
   const enough = (list) => list.length >= c.min_trades;
@@ -123,7 +127,7 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
     add({
       key, n: list.length, score: Math.abs(gap), tone: gap > 0 ? "good" : "bad",
       title: title(gap > 0),
-      fact: `${evidence(list)}。${baseLabel}は勝率${pctText(base)}です。`,
+      fact: `${ev(list)}。${baseLabel}は勝率${pctText(base)}です。`,
       next: gap > 0 ? nextGood : nextBad,
     });
   };
@@ -161,7 +165,7 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
       add({
         key: "switch", n: switched.length, score: Math.max(Math.abs(gap), 10), tone: "bad",
         title: "途中で手法（考え方）を変えた取引",
-        fact: `変えた取引は${evidence(switched)}。変えなかった取引は${evidence(kept)}。`,
+        fact: `変えた取引は${ev(switched)}。変えなかった取引は${ev(kept)}。`,
         next: "買ったときの手法の出口で売る。考えを変えるなら、先に「手法を変える」で記録する",
       });
     }
@@ -175,7 +179,7 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
       add({
         key: "late-stop", n: trades.length, score: dw > 0 ? Math.min(40, (dl / dw - 1) * 30) : 20, tone: "bad",
         title: "負けトレードを長く持っている（損切りの遅れ）",
-        fact: `負けトレードの平均保有日数は${Math.round(dl)}日（${losses.length}件、損益${yenText(pnlOf(losses))}）、勝ちトレードは${Math.round(dw)}日（${wins.length}件）。`,
+        fact: `負けトレードの平均保有日数は${Math.round(dl)}日（${losses.length}件、${amount(losses)}）、勝ちトレードは${Math.round(dw)}日（${wins.length}件）。`,
         next: "損切りの条件に届いたら、その日のうちに売る",
       });
     }
@@ -190,7 +194,7 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
       add({
         key: "early-take", n: withTarget.length, score: share * 30, tone: "bad",
         title: "利確目標の手前で売ることが多い",
-        fact: `利確目標を決めていた勝ちトレード${withTarget.length}件のうち${early.length}件（${pctText(share * 100)}）を目標の手前で売りました。損益は${yenText(pnlOf(withTarget))}。`,
+        fact: `利確目標を決めていた勝ちトレード${withTarget.length}件のうち${early.length}件（${pctText(share * 100)}）を目標の手前で売りました。このときの${amount(withTarget)}です。`,
         next: "目標の手前で売りたくなったら、理由を日記に書いてから決める",
       });
     }
@@ -207,7 +211,7 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
       add({
         key: "after-streak", n: after.length, score: Math.max(Math.abs(gap), sizeUp ? 20 : 0), tone: "bad",
         title: `${c.losing_streak}連敗以上の直後の取引`,
-        fact: `連敗の直後は${evidence(after)}、それ以外は${evidence(usual)}。${sizeUp ? `買い金額の平均はふだんの${(ia / iu).toFixed(1)}倍です。` : ""}`,
+        fact: `連敗の直後は${ev(after)}、それ以外は${ev(usual)}。${sizeUp ? `買い金額の平均はふだんの${(ia / iu).toFixed(1)}倍です。` : ""}`,
         next: "連敗したら、次の1回はロットを半分にするか1日あける",
       });
     }
@@ -234,12 +238,12 @@ export function findPatterns(trades, { cfg = DIARY_DEFAULTS.advice, nameOf = (id
   // ルール違反のコスト（手法ごと）
   const violated = trades.filter((t) => t.violated && !t.noRules);
   if (enough(trades) && violated.length) {
-    const parts = [...groups(violated, (t) => t.methodId ?? "none")].map(([id, list]) => `${nameOf(id)} ${yenText(pnlOf(list))}（${list.length}件）`);
+    const parts = [...groups(violated, (t) => t.methodId ?? "none")].map(([id, list]) => `${nameOf(id)} ${list.length}件・${amount(list)}`);
     const cost = pnlOf(violated);
     add({
       key: "violation-cost", n: violated.length, score: cost < 0 ? 25 : 5, tone: cost < 0 ? "bad" : "info",
       title: "ルール違反のあった取引の損益",
-      fact: `違反のあった取引は${violated.length}件、損益の合計は${yenText(cost)}（${parts.join("、")}）。違反のない取引は${evidence(trades.filter((t) => !violated.includes(t)))}。`,
+      fact: `違反のあった取引は${violated.length}件（${parts.join("、")}）。違反のない取引は${ev(trades.filter((t) => !violated.includes(t)))}。`,
       next: cost < 0 ? "いちばん多い違反を1つ選び、次の取引ではそれだけ守る" : "違反しても結果が良かった取引は、ルールを見直す材料として日記に残す",
     });
   }

@@ -22,6 +22,7 @@ import {
 import {
   DIARY_DEFAULTS, diaryConfig, adviceTrades, findPatterns, streakBefore, weekStart, periodRange, shiftPeriod, periodReview, entryCaution, methodRows, evidence,
 } from "../../docs/js/advice.js";
+import { buildConsult, selectRecords, DEFAULT_TEMPLATES, charCount } from "../../docs/js/aiexport.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
 
 const results = { passed: 0, failed: [] };
@@ -1004,7 +1005,11 @@ test("アドバイス: 気分・自信度・すり替え・ルール違反のコ
   const ps = findPatterns(list, { nameOf: () => "ちょる子式" });
   const keys = ps.map((p) => p.key);
   eq(["mood:焦り", "confidence:high", "switch", "violation-cost"].every((k) => keys.includes(k)), true);
-  eq(ps.find((p) => p.key === "violation-cost").fact.startsWith("違反のあった取引は3件、損益の合計は−12,000円（ちょる子式 −12,000円（3件））"), true);
+  eq(ps.find((p) => p.key === "violation-cost").fact.startsWith("違反のあった取引は3件（ちょる子式 3件・損益−12,000円）。"), true);
+  // 実額を出さないとき（AIへの書き出し）は損益率で書く
+  const noMoney = findPatterns(list, { nameOf: () => "ちょる子式", money: false });
+  eq(noMoney.every((p) => !/円/.test(p.fact)), true);
+  eq(noMoney.find((p) => p.key === "violation-cost").fact.startsWith("違反のあった取引は3件（ちょる子式 3件・平均損益率−4.0%）。"), true);
 });
 test("アドバイス: 見送りの精度", () => {
   const skips = Array.from({ length: 6 }, (_, i) => ({ closeAtNote: 100, now: i < 4 ? 90 : 110 }));
@@ -1037,6 +1042,73 @@ test("アドバイス: 買う登録のときの注意は1行。目立って悪�
   eq(entryCaution(list, { methodId: "own", mood: "落ち着き" }, { nameOf: () => "自己流" }), "「自己流」のときの勝率は50%（10件、損益0円）です。");
   eq(entryCaution(list, { methodId: "dividend" }), null);
   eq(methodRows(list, () => "自己流")[0].n, 10);
+});
+
+// ---- AIに相談（フェーズ9D） ----
+const aiMethods = [
+  { id: "choruko", name: "ちょる子式の逆張り", rules: { take: "25日線で利確", checklist: ["決算前に手仕舞う"] } },
+  { id: "longterm", name: "長期投資・積立", rules: {} },
+];
+const aiPositions = [
+  { id: "q1", market: "jp", code: "7203", name: "トヨタ", methodId: "choruko", buyDate: "2026-11-02", buyPrice: 3000, qty: 100, stop0: 2900, reason: "c2",
+    memo: { why: "急落した", basis: "乖離", lose: "続落" },
+    sell: { date: "2026-11-09", price: 3150, fee: 0, reason: "利確（ルールどおり）", note: "", violations: {}, checks: [{ text: "決算前に手仕舞う", kept: false }] } },
+  { id: "q2", market: "us", code: "VT", name: "全世界ETF", methodId: "longterm", manual: true, buyDate: "2026-11-05", buyPrice: 120, qty: 3.5, reason: "other",
+    sell: { date: "2026-11-20", price: 114, fee: 0, reason: "損切り（ルールどおり）", noRules: true } },
+  { id: "q3", market: "jp", code: "6758", name: "ソニー", methodId: "choruko", buyDate: "2026-09-01", buyPrice: 3500, qty: 100, reason: "c2", memo: {} },
+];
+const aiJournals = [{ id: "q1", mood: "焦り", confidence: 4, notes: [{ date: "2026-11-04", text: "出来高が減った" }], review: { asPlanned: "partial", improve: "早売り" } }];
+const aiDailies = [{ id: "2026-11-10", mood: "退屈", ruleKept: "yes", text: "様子見", skipped: [{ name: "ソニー", reason: "高値圏" }] }, { id: "2026-10-01", text: "対象外の日" }];
+const aiBase = { positions: aiPositions, journals: aiJournals, dailies: aiDailies, methods: aiMethods, from: "2026-11-01", to: "2026-11-30", usdjpy: 150, capitalJpy: 3000000 };
+
+test("AIに相談: 期間と手法で絞る（期間中に買った・決済した取引）", () => {
+  const all = selectRecords(aiBase);
+  eq([all.positions.map((p) => p.id), all.closed.length, all.dailies.map((d) => d.id)], [["q1", "q2"], 2, ["2026-11-10"]]);
+  eq(selectRecords({ ...aiBase, methodIds: ["longterm"] }).positions.map((p) => p.id), ["q2"]);
+});
+test("AIに相談: 相談文に指示・手法のルール（未設定の明記）・成績・質問が入る", () => {
+  const text = buildConsult(aiBase);
+  for (const part of ["個別銘柄の売買推奨ではなく、私の行動と手法の改善について答えてください", "- 長期投資・積立: ルール未設定", "利確: 25日線で利確", "## 手法別の成績", "## ルール違反", "## 感情・自信度との関係", "行動の改善点を3つ、具体的に", "手法ごとの向き不向き", "守れているルールと、崩れているルール"]) {
+    if (!text.includes(part)) throw new Error(`「${part}」がありません`);
+  }
+  eq(text.includes("| 長期投資・積立 | 1 | ルール未設定 |"), true);
+  eq(text.includes("| 決算前に手仕舞う | 0 | 1 |"), true);
+});
+test("AIに相談: 初期設定は金額を割合に変換し、実額（円・株数・買値）を入れない", () => {
+  for (const length of ["short", "long"]) for (const format of ["md", "csv", "json"]) {
+    const text = buildConsult({ ...aiBase, length, format });
+    if (/\d円|"買値"|\| 買値 |買値,|"数量"|3,000,000|3000000/.test(text)) throw new Error(`${length}/${format} に実額があります`);
+  }
+  const long = buildConsult({ ...aiBase, length: "long" });
+  eq(long.includes("| 2026-11-02 | トヨタ（7203） | 日本 | ちょる子式の逆張り | なし | 4 | 焦り | 2026-11-09 | 5% | 1.5 | 7 |"), true);
+  eq(long.includes("資金に対する買い金額"), true);
+  eq(long.includes("10%"), true); // 3000円×100株 ÷ 300万円
+  const yen = buildConsult({ ...aiBase, length: "long", amounts: "yen" });
+  eq(yen.includes("損益合計（円）") && yen.includes("15000円"), true);
+});
+test("AIに相談: 短い版には取引ごとの日記を入れず、詳しい版には入れる", () => {
+  const short = buildConsult(aiBase), long = buildConsult({ ...aiBase, length: "long" });
+  eq([short.includes("出来高が減った"), long.includes("出来高が減った"), long.includes("改善点: 早売り"), long.includes("様子見"), long.includes("対象外の日")], [false, true, true, true, false]);
+  eq(charCount(long) > charCount(short), true);
+});
+test("AIに相談: CSV と JSON の形で書ける", () => {
+  const csv = buildConsult({ ...aiBase, format: "csv" });
+  eq(csv.includes("```csv\n区分,件数,勝率"), true);
+  const json = buildConsult({ ...aiBase, format: "json", length: "long" });
+  const data = JSON.parse(json.slice(json.indexOf("```json") + 7, json.lastIndexOf("```")));
+  eq([data.期間.from, data.手法別.length, data.取引.length, data.日々の日記.length], ["2026-11-01", 2, 2, 1]);
+});
+test("AIに相談: 質問はテンプレートを差し替えられ、標準のテンプレートは3つ", () => {
+  eq(DEFAULT_TEMPLATES.length, 3);
+  eq(buildConsult({ ...aiBase, question: "自分の質問です" }).includes("## 質問\n自分の質問です"), true);
+  eq(buildConsult({ ...aiBase, from: "2025-01-01", to: "2025-01-31" }).includes("（この期間の取引はありません）"), true);
+});
+atest("AIに相談: テンプレートと回答はブラウザ内に保存され、バックアップにも入る", async () => {
+  db.useDatabase(`test-${Date.now()}-h`);
+  await db.put("templates", { id: "tpl-x", name: "自分", text: "質問" });
+  await db.put("answers", { id: "ans-x", site: "Claude", date: "2026-12-01", text: "回答" });
+  const backup = await exportBackup({ images: false });
+  eq([backup.diary.templates.length, backup.diary.answers[0].site], [1, "Claude"]);
 });
 
 // 1件ずつ時間を区切って実行する（止まったままにならないように）

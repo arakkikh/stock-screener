@@ -307,3 +307,5 @@ table.dcal td i { display: block; font-style: normal; font-size: 11px; color: va
 .pattern.good { border-left-color: var(--good); }
 .pattern.bad { border-left-color: var(--warn); }
 .next-focus { background: var(--chip); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+.prewrap { white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+#ai-preview { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }

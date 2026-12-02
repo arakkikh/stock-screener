@@ -96,3 +96,17 @@ def test_diary_is_never_referenced_by_scripts_actions_or_notifications():
         text = path.read_text(encoding="utf-8")
         for word in (DIARY_DB, "indexedDB", "methodId", "methodLog", "closeAtNote", "asPlanned", "ruleKept"):
             assert word not in text, f"{path.relative_to(ROOT)} に {word} があります"
+
+
+def test_ai_consultation_only_copies_and_never_sends():
+    # 「AIに相談」は相談文を作ってコピーするだけ。AIのサイトはデータを付けずに開く（API も使わない）
+    import yaml
+
+    text = (ROOT / "docs" / "js" / "aiexport.js").read_text(encoding="utf-8")
+    assert "fetch(" not in text and "https://" not in text and "window.open" not in text
+    view = (ROOT / "docs" / "js" / "diaryview.js").read_text(encoding="utf-8")
+    assert "fetch(" not in view and "window.open" not in view
+    assert "encodeURIComponent(text" not in view and "?q=" not in view
+    sites = yaml.safe_load((ROOT / "config" / "thresholds.yaml").read_text(encoding="utf-8"))["default"]["diary"]["ai_sites"]
+    for site in sites:
+        assert site["url"].startswith("https://") and "?" not in site["url"] and "#" not in site["url"], site

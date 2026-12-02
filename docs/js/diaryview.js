@@ -2,6 +2,10 @@
 // 書いた内容・気分・画像は、この端末のブラウザ（IndexedDB）にだけ保存する。
 import { esc, price, pct, signClass, shortDate, todayISO } from "./format.js";
 import { methodsCache, activeMethods, methodName, ruleSummary, hasRules } from "./methods.js";
+import { store } from "./store.js";
+import * as db from "./db.js";
+import { SETTINGS_KEY, capitalJpy } from "./sizing.js";
+import { LENGTHS, FORMATS, AMOUNTS, DEFAULT_TEMPLATES, buildConsult, charCount } from "./aiexport.js";
 import { diaryConfig, adviceTrades, periodReview, periodRange, shiftPeriod, entryCaution, yenText, DISCLAIMER } from "./advice.js";
 import {
   MOODS, HOLDINGS, AS_PLANNED, RULE_KEPT, parseTags, envText, targetOf, pendingReviews, timeline, filterTimeline, monthGrid, shiftMonth,
@@ -73,7 +77,7 @@ export async function saveEntryJournal(posId, journal, env) {
 
 // ------------------------------------------------------------ 共通
 
-const SUBNAV = [["", "一覧"], ["day", "今日の日記"], ["review", "ふりかえり"]];
+const SUBNAV = [["", "一覧"], ["day", "今日の日記"], ["review", "ふりかえり"], ["ai", "AIに相談"]];
 function subnavHTML(active) {
   return `<nav class="subnav">${SUBNAV.map(([key, label]) => `<a href="#diary${key ? "/" + key : ""}" class="${active === key ? "on" : ""}">${label}</a>`).join("")}</nav>`;
 }
@@ -396,6 +400,229 @@ export async function cautionHTML({ methodId, mood, confidence, positions, conte
   return line ? `<div class="alert info small">${esc(line)}<br><span class="muted">過去の自分の記録の集計です（基準は仮置き）。投資助言ではありません。</span></div>` : "";
 }
 
+// ------------------------------------------------------------ AIに相談（フェーズ9D）
+// 相談文を作って画面に全文を出し、コピーするだけ。どこにも送らない（AIのサイトはデータを付けずに開く）
+
+let aiState = null; // 入力中の選択（画面を描き直しても残す）
+
+function presetRange(key) {
+  const t = todayISO();
+  const [y, m] = t.split("-").map(Number);
+  const ym = (yy, mm) => { const d = new Date(Date.UTC(yy, mm - 1, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; };
+  const lastDay = (s) => { const [yy, mm] = s.split("-").map(Number); return `${s}-${String(new Date(Date.UTC(yy, mm, 0)).getUTCDate()).padStart(2, "0")}`; };
+  if (key === "this-month") return { from: `${t.slice(0, 7)}-01`, to: t };
+  if (key === "last-month") { const s = ym(y, m - 1); return { from: `${s}-01`, to: lastDay(s) }; }
+  if (key === "3months") return { from: `${ym(y, m - 2)}-01`, to: t };
+  if (key === "year") return { from: `${y}-01-01`, to: t };
+  return { from: "2000-01-01", to: t };
+}
+const PRESETS = { "this-month": "今月", "last-month": "先月", "3months": "直近3か月", year: "今年", all: "全期間" };
+
+async function loadTemplates() {
+  const saved = await db.getAll("templates").catch(() => []);
+  const byId = new Map(saved.map((t) => [t.id, t]));
+  const defaults = DEFAULT_TEMPLATES.map((t) => ({ ...t, builtIn: true, ...(byId.get(t.id) ?? {}) }));
+  const own = saved.filter((t) => !DEFAULT_TEMPLATES.some((d) => d.id === t.id)).sort((a, b) => (a.at < b.at ? -1 : 1));
+  return [...defaults, ...own];
+}
+
+function aiOptions(form) {
+  const v = (name) => form.querySelector(`[name="${name}"]:checked`)?.value ?? form.elements[name]?.value;
+  const methodIds = [...form.querySelectorAll('input[name="ai-method"]')];
+  const picked = methodIds.filter((x) => x.checked).map((x) => x.value);
+  return {
+    preset: v("ai-preset"), from: form.elements["ai-from"].value, to: form.elements["ai-to"].value,
+    methodIds: picked.length === methodIds.length ? null : picked,
+    length: v("ai-length"), format: v("ai-format"), amounts: v("ai-amounts"),
+    templateId: form.elements["ai-template"].value, question: form.elements["ai-question"].value, site: form.elements["ai-site"].value,
+  };
+}
+
+async function consultText(o) {
+  const { trades: journals, dailies } = await loadAll();
+  const usdjpy = ctx.fx?.usdjpy ?? null;
+  return buildConsult({
+    positions: ctx.positions, journals, dailies, methods: methodsCache(), from: o.from, to: o.to, methodIds: o.methodIds,
+    length: o.length, format: o.format, amounts: o.amounts, question: o.question, usdjpy,
+    capitalJpy: capitalJpy(store.get(SETTINGS_KEY, {}), usdjpy), cfg: diaryConfig(ctx.markets.jp.config).advice,
+  });
+}
+
+export async function renderAI(app, context) {
+  ctx = context;
+  const cfg = diaryConfig(ctx.markets.jp.config);
+  const templates = await loadTemplates();
+  const answers = (await db.getAll("answers").catch(() => [])).sort((a, b) => (a.at < b.at ? 1 : -1));
+  const used = new Set(ctx.positions.map((p) => p.methodId ?? "none"));
+  const methods = methodsCache().filter((m) => used.has(m.id) || !m.deleted);
+  const st = aiState ?? { preset: "this-month", ...presetRange("this-month"), methodIds: null, length: "short", format: "md", amounts: "ratio", templateId: templates[0].id, question: templates[0].text, site: cfg.ai_sites[0].name };
+  aiState = st;
+  const radios = (name, map, value) => pickHTML(name, Object.keys(map), value, (k) => map[k]);
+  const site = cfg.ai_sites.find((x) => x.name === st.site) ?? cfg.ai_sites[0];
+  app.innerHTML = `${subnavHTML("ai")}
+    <section class="card">
+      <h2>AIに相談</h2>
+      <p class="small">選んだ期間・手法の日記と成績を、AIのチャットにそのまま貼れる相談文にしてコピーします。アプリからAIへは何も送りません。貼り付けるかどうかは、全文を見てから決めてください。</p>
+      <div class="alert info small">相談文は「個別銘柄の売買推奨ではなく、行動と手法の改善について答えて」と頼む形になっています。AIの回答も投資助言ではありません。</div>
+      <form class="form" id="ai-form">
+        <label>期間</label>${radios("ai-preset", { ...PRESETS, custom: "日付を選ぶ" }, st.preset)}
+        <div class="grid2"><div><label>から</label><input type="date" name="ai-from" value="${st.from}"></div><div><label>まで</label><input type="date" name="ai-to" value="${st.to}"></div></div>
+        <label>手法</label>
+        <div class="pick">${methods.map((m) => `<label><input type="checkbox" name="ai-method" value="${esc(m.id)}" ${!st.methodIds || st.methodIds.includes(m.id) ? "checked" : ""}><span>${esc(m.name)}</span></label>`).join("")}</div>
+        <label>長さ</label>${radios("ai-length", LENGTHS, st.length)}
+        <label>データの形</label>${radios("ai-format", FORMATS, st.format)}
+        <label>金額</label>${radios("ai-amounts", AMOUNTS, st.amounts)}
+        <label for="ai-template">質問のテンプレート</label>
+        <select name="ai-template" id="ai-template">${templates.map((t) => `<option value="${esc(t.id)}" ${t.id === st.templateId ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
+        <textarea name="ai-question" rows="6">${esc(st.question)}</textarea>
+        <div class="actions">
+          <button type="button" data-ai="save-template">このテンプレートに上書き保存</button>
+          <button type="button" data-ai="new-template">新しいテンプレートとして保存</button>
+          <button type="button" data-ai="delete-template">${templates.find((t) => t.id === st.templateId)?.builtIn ? "最初の内容に戻す" : "テンプレートを削除"}</button>
+        </div>
+        <label for="ai-site">相談先</label>
+        <select name="ai-site" id="ai-site">${cfg.ai_sites.map((x) => `<option ${x.name === site.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+        <p class="small muted">相談先は config/thresholds.yaml の diary.ai_sites で追加・変更できます。</p>
+      </form>
+    </section>
+    <section class="card">
+      <h3>送る内容の全文（確認用）</h3>
+      <p class="small muted" id="ai-count"></p>
+      <textarea id="ai-preview" rows="14" readonly></textarea>
+      <div class="actions">
+        <button type="button" class="primary" data-ai="copy">全文をコピー</button>
+        <a class="btn" id="ai-open" href="${esc(site.url)}" target="_blank" rel="noopener noreferrer">${esc(site.name)}を開く</a>
+      </div>
+      <p class="small" id="ai-copied" role="status"></p>
+      <p class="small muted">${esc(site.name)}を開いたら、入力欄を長押しして「ペースト」してください。開くだけで、データは付けていません。</p>
+    </section>
+    <section class="card">
+      <h3>AIの回答を保存</h3>
+      <form class="form" id="ai-answer">
+        <div class="grid2">
+          <div><label>どのAIの回答か</label><select name="site">${[...cfg.ai_sites.map((x) => x.name), "その他"].map((n) => `<option ${n === site.name ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
+          <div><label>日付</label><input type="date" name="date" value="${todayISO()}"></div>
+        </div>
+        <label>回答（貼り付け）</label><textarea name="text" rows="5"></textarea>
+        <div class="actions"><button type="submit" class="primary">日記に保存</button></div>
+      </form>
+      ${answers.length ? answers.map((a) => `<details class="note"><summary class="small">${shortDate(a.date)}　${esc(a.site)}${a.from ? `（${shortDate(a.from)}〜${shortDate(a.to)}の相談）` : ""}</summary>
+        <div class="small prewrap">${esc(a.text)}</div><button type="button" class="link" data-ai="delete-answer" data-id="${esc(a.id)}">削除</button></details>`).join("") : `<p class="small muted">保存した回答はまだありません。</p>`}
+    </section>
+    <section class="card">${DIARY_NOTICE}</section>`;
+  window.scrollTo(0, 0);
+  await refreshPreview();
+}
+
+async function refreshPreview() {
+  const preview = document.getElementById("ai-preview");
+  if (!preview || !aiState) return;
+  const text = await consultText(aiState);
+  preview.value = text;
+  const n = charCount(text);
+  document.getElementById("ai-count").textContent = `約${n.toLocaleString("ja-JP")}文字${n > 30000 ? "（長いので、AIによっては途中で切れます。期間を短くするか短い版にしてください）" : ""}`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.getElementById("ai-preview");
+    area.removeAttribute("readonly");
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand?.("copy") ?? false;
+    area.setAttribute("readonly", "");
+    return ok;
+  }
+}
+
+function initAI(app, rerender) {
+  app.addEventListener("change", async (event) => {
+    const form = event.target.closest("#ai-form");
+    if (!form) return;
+    const name = event.target.name;
+    if (name === "ai-preset" && event.target.value !== "custom") {
+      const r = presetRange(event.target.value);
+      form.elements["ai-from"].value = r.from;
+      form.elements["ai-to"].value = r.to;
+    }
+    if (name === "ai-from" || name === "ai-to") {
+      const custom = form.querySelector('input[name="ai-preset"][value="custom"]');
+      if (custom) custom.checked = true;
+    }
+    if (name === "ai-template") {
+      const t = (await loadTemplates()).find((x) => x.id === event.target.value);
+      if (t) form.elements["ai-question"].value = t.text;
+    }
+    aiState = aiOptions(form);
+    if (name === "ai-site" || name === "ai-template") return rerender();
+    document.getElementById("ai-copied").textContent = "";
+    refreshPreview();
+  });
+  app.addEventListener("input", (event) => {
+    const form = event.target.closest("#ai-form");
+    if (!form || event.target.name !== "ai-question") return;
+    aiState = aiOptions(form);
+    clearTimeout(form._timer);
+    form._timer = setTimeout(refreshPreview, 300);
+  });
+  app.addEventListener("click", async (event) => {
+    const el = event.target.closest("[data-ai]");
+    if (!el) return;
+    const action = el.dataset.ai;
+    const form = document.getElementById("ai-form");
+    if (action === "copy") {
+      const text = document.getElementById("ai-preview").value;
+      const ok = await copyText(text);
+      document.getElementById("ai-copied").textContent = ok
+        ? `コピーしました（約${charCount(text).toLocaleString("ja-JP")}文字）。「${aiState.site}を開く」から相談先を開き、貼り付けてください。`
+        : "コピーできませんでした。上の全文を長押しして選び、コピーしてください。";
+    } else if (action === "save-template" || action === "new-template") {
+      const o = aiOptions(form);
+      const templates = await loadTemplates();
+      const current = templates.find((t) => t.id === o.templateId);
+      if (!o.question.trim()) return alert("質問を入れてください。");
+      if (action === "new-template") {
+        const name = prompt("テンプレートの名前", "自分の質問");
+        if (!name?.trim()) return;
+        const id = `tpl-${Date.now().toString(36)}`;
+        await db.put("templates", { id, name: name.trim(), text: o.question, at: new Date().toISOString() });
+        aiState = { ...o, templateId: id };
+      } else {
+        await db.put("templates", { id: current.id, name: current.name, text: o.question, at: new Date().toISOString() });
+        aiState = o;
+      }
+      rerender();
+    } else if (action === "delete-template") {
+      const o = aiOptions(form);
+      const templates = await loadTemplates();
+      const current = templates.find((t) => t.id === o.templateId);
+      if (!current) return;
+      if (!confirm(current.builtIn ? "このテンプレートを最初の内容に戻します。よろしいですか？" : "このテンプレートを削除します。よろしいですか？")) return;
+      await db.remove("templates", current.id);
+      const fallback = current.builtIn ? DEFAULT_TEMPLATES.find((t) => t.id === current.id) : DEFAULT_TEMPLATES[0];
+      aiState = { ...o, templateId: fallback.id, question: fallback.text };
+      rerender();
+    } else if (action === "delete-answer") {
+      if (!confirm("この回答を削除します。よろしいですか？")) return;
+      await db.remove("answers", el.dataset.id);
+      rerender();
+    }
+  });
+  app.addEventListener("submit", async (event) => {
+    if (event.target.id === "ai-form") return event.preventDefault();
+    if (event.target.id !== "ai-answer") return;
+    event.preventDefault();
+    const f = event.target;
+    const text = f.elements.text.value.trim();
+    if (!text) return alert("回答を貼り付けてください。");
+    await db.put("answers", { id: `ans-${Date.now().toString(36)}`, site: f.elements.site.value, date: f.elements.date.value || todayISO(), from: aiState?.from ?? null, to: aiState?.to ?? null, text, at: new Date().toISOString() });
+    rerender();
+  });
+}
+
 // ------------------------------------------------------------ 画像の縮小
 
 async function shrinkImage(file, max = 1280) {
@@ -414,6 +641,7 @@ async function shrinkImage(file, max = 1280) {
 const checkedValue = (form, name) => form.querySelector(`input[name="${name}"]:checked`)?.value ?? "";
 
 export function initDiary(app, rerender) {
+  initAI(app, rerender);
   const showErrors = (form, err) => {
     const box = form.querySelector("[data-dy-errors]");
     if (box) box.innerHTML = `<div class="alert danger">${esc(err.message).replace(/\n/g, "<br>")}</div>`;

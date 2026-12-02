@@ -5,7 +5,7 @@ import { esc, price, number, pct, signClass, shortDate, todayISO, daysBetween } 
 import { drawChart, legendHTML } from "./chart.js";
 import { earningsInfo as earningsOf, overrideKey } from "./earnings.js";
 import { renderPortfolio, renderNewPosition, renderManualPosition, setEntryCaution, renderSettings, renderStats, renderMethods, prepareMethods, initPortfolio, loadPositions } from "./portfolio.js";
-import { renderDiary, renderDiaryDay, renderTradeDiary, renderDaily, renderReview, cautionHTML, initDiary } from "./diaryview.js";
+import { renderDiary, renderDiaryDay, renderTradeDiary, renderDaily, renderReview, renderAI, cautionHTML, initDiary } from "./diaryview.js";
 import { initMethods } from "./methodsview.js";
 import { mountSizer } from "./sizer.js";
 import { regimeHTML, setRegime, getRegime, mismatch } from "./regime.js";
@@ -468,6 +468,7 @@ async function route() {
       const ctx = { ...context, positions: loadPositions() };
       if (second === "t" && third) await renderTradeDiary(app, ctx, third);
       else if (second === "day") await renderDaily(app, ctx, /^\d{4}-\d{2}-\d{2}$/.test(third || "") ? third : undefined);
+      else if (second === "ai") await renderAI(app, ctx);
       else if (second === "review") await renderReview(app, ctx, third === "month" ? "month" : "week", /^\d{4}-\d{2}(-\d{2})?$/.test(fourth || "") ? fourth : null);
       else if (second === "on" && /^\d{4}-\d{2}-\d{2}$/.test(third || "")) await renderDiaryDay(app, ctx, third);
       else if (second === "cal") await renderDiary(app, ctx, "cal", /^\d{4}-\d{2}$/.test(third || "") ? third : undefined);
