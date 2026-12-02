@@ -144,6 +144,9 @@ export const checklistOf = (method) => (method?.rules?.checklist || []).map((x) 
 
 let cache = null;
 
+// 並び順どおりに読む（データベースは id 順で返すため）
+const readSorted = async () => (await db.getAll("methods")).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
 // 手法を読み込む。初めて開いたときだけ初期の手法を入れる（全部消しても、また勝手に入れ直さない）
 export async function loadMethods() {
   const seeded = await db.get("meta", "methodsSeeded");
@@ -154,7 +157,7 @@ export async function loadMethods() {
     if (add.length) await db.putMany("methods", add);
     await db.put("meta", { id: "methodsSeeded", at: now });
   }
-  cache = (await db.getAll("methods")).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  cache = await readSorted();
   return cache;
 }
 
@@ -174,7 +177,7 @@ export async function saveMethod(method, all) {
     updatedAt: now,
   };
   await db.put("methods", value);
-  cache = await db.getAll("methods");
+  cache = await readSorted();
   return value;
 }
 
@@ -183,7 +186,7 @@ export async function deleteMethod(id) {
   const m = await db.get("methods", id);
   if (!m) return;
   await db.put("methods", { ...m, deleted: true, updatedAt: new Date().toISOString() });
-  cache = await db.getAll("methods");
+  cache = await readSorted();
 }
 
 export async function moveMethod(id, step) {
@@ -193,7 +196,7 @@ export async function moveMethod(id, step) {
   if (i < 0 || j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   await db.putMany("methods", list.map((m, order) => ({ ...m, order })));
-  cache = await db.getAll("methods");
+  cache = await readSorted();
 }
 
 export const newMethodId = () => "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
