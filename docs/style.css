@@ -262,3 +262,9 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 @media (prefers-color-scheme: dark) { .held-mark { color: #111315; } }
 .cal-items a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); }
 #cal-list input[type="search"] { margin: 4px 0 2px; }
+
+/* フェーズ9: 手法・日記（iPhoneで片手で押せるよう、ボタンは高さ44px以上） */
+.actions button, .actions .btn { min-height: 44px; }
+button:disabled { opacity: 0.4; cursor: default; }
+details.method summary { padding: 12px 0; align-items: center; }
+details.method[open] { padding-bottom: 10px; }

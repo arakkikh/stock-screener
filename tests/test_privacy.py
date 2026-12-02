@@ -1,6 +1,6 @@
-"""個人情報（資金・保有・売買記録・損益）がリポジトリに入らないことの確認。
+"""個人情報（資金・保有・売買記録・損益・手法・日記・感情・メモ・画像）がリポジトリに入らないことの確認。
 
-これらはブラウザの localStorage にだけ保存する決まり。公開データ（docs/data）や画面のコードに、
+これらはブラウザの localStorage と IndexedDB にだけ保存する決まり。公開データ（docs/data）や画面のコードに、
 保存・送信の経路ができていないかを機械的に調べる。
 """
 import json
@@ -8,7 +8,12 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PERSONAL_KEYS = ("positions", "settings:money", "buyPrice", "stop0", "riskPct", "violations", "sd:mkt:jp", "sd:stock")
+PERSONAL_KEYS = (
+    "positions", "settings:money", "buyPrice", "stop0", "riskPct", "violations", "sd:mkt:jp", "sd:stock",
+    # フェーズ9: 手法・日記（IndexedDB）
+    "methodId", "methodLog", "methodHeld", "methodAtSell", "violationKeys", "noRules", "imagesIncluded",
+)
+DIARY_DB = "stock-screener-diary"
 
 
 def test_public_data_has_no_personal_records():
@@ -69,3 +74,24 @@ def test_notification_log_hides_message_url_and_watchlist(monkeypatch, capsys):
     assert watched["code"] not in log and watched["name"] not in log
     if sent:
         assert sent["url"].endswith("SECRET-TOKEN")
+
+
+def test_diary_database_is_only_used_inside_the_browser():
+    # 手法・日記は IndexedDB に保存する。触ってよいのは db.js だけで、db.js には通信の処理がない
+    for path in (ROOT / "docs" / "js").glob("*.js"):
+        text = path.read_text(encoding="utf-8")
+        if path.name == "db.js":
+            assert "fetch(" not in text and "import(" not in text, "db.js に通信の処理があります"
+            assert f'"{DIARY_DB}"' in text
+        else:
+            assert "indexedDB" not in text, f"{path.name} が IndexedDB を直接使っています（db.js を通すこと）"
+
+
+def test_diary_is_never_referenced_by_scripts_actions_or_notifications():
+    # データ更新・通知（Python と GitHub Actions）は、手法・日記の保存先を一切知らない
+    paths = list((ROOT / "scripts").glob("*.py")) + list((ROOT / "screener").glob("*.py")) + list((ROOT / "markets").glob("*.py"))
+    paths += list((ROOT / ".github" / "workflows").glob("*.yml"))
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for word in (DIARY_DB, "indexedDB", "methodId", "methodLog"):
+            assert word not in text, f"{path.relative_to(ROOT)} に {word} があります"

@@ -3,6 +3,7 @@ import { esc, number, pct, jpy, signedJpy, signClass, shortDate, todayISO } from
 import { reasonLabel } from "./exits.js";
 import { VIOLATIONS, tradeOf, summarize, groupStats, kindOf, vsIndex, ytdVsIndex } from "./stats.js";
 import { DISCLAIMER } from "./sizer.js";
+import { methodsCache, methodName, activeMethods } from "./methods.js";
 
 const r = (value) => (value == null ? "—" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${number(Math.abs(value), 2)}R`);
 const fewBadge = `<span class="badge warn">件数が少なく参考値</span>`;
@@ -80,6 +81,20 @@ function indexHTML(closed, indexes, usdjpy) {
   </section>`;
 }
 
+// 手法に登録した「守りたいルール」を守れなかった件数（ルールの文ごと）
+function checklistCounts(closed) {
+  const counts = new Map();
+  for (const p of closed) for (const c of p.sell.checks ?? []) if (c.kept === false) counts.set(c.text, (counts.get(c.text) || 0) + 1);
+  return [...counts].map(([text, n]) => `<li>守れなかった：${esc(text)}：${n}件</li>`).join("");
+}
+
+// 手法の並び順（手法の画面の順。削除した手法は最後）
+function methodOrder(trades) {
+  const ids = activeMethods(methodsCache()).map((m) => m.id);
+  for (const t of trades) if (!ids.includes(t.methodId ?? "none")) ids.push(t.methodId ?? "none");
+  return ids;
+}
+
 // ctx = { markets, fx }, indexes = { jp, us }（指数の日足）
 export function statsHTML(positions, ctx, indexes) {
   const cfg = ctx.markets.jp.config;
@@ -99,21 +114,23 @@ export function statsHTML(positions, ctx, indexes) {
     .map(([key, label]) => [label, closed.filter((p) => p.sell.violations?.[key]).length])
     .filter(([, n]) => n > 0)
     .map(([label, n]) => `<li>${esc(label)}：${n}件</li>`)
-    .join("");
+    .join("") + checklistCounts(closed);
   return `
     ${overallHTML(overall, minSamples)}
     ${indexHTML(closed, indexes, usdjpy)}
     <section class="card">
       <h2>切り口別の成績</h2>
       <p class="small muted">期待値は1回あたりの平均損益（円換算）。R倍数は「損切り幅（買値 − 登録時の損切り価格）」を1Rとして、何R勝った／負けたか。${minSamples}件未満の切り口は参考値です。</p>
-      ${cutTable("買った理由別", groupStats(trades, (t) => t.pos.reason, minSamples), reasonText)}
+      ${cutTable("手法別（買ったときの手法）", groupStats(trades, (t) => t.methodId ?? "none", minSamples, methodOrder(trades)), (k) => methodName(methodsCache(), k))}
+      ${cutTable("手法を途中で変えた取引", groupStats(trades, (t) => (t.switched ? "yes" : "no"), minSamples, ["no", "yes"]), (k) => (k === "yes" ? "変えた（すり替え）" : "変えていない"))}
+      ${cutTable("細かい分類別（ちょる子式・ミネルヴィニ式の買った理由）", groupStats(trades.filter((t) => t.pos.reason !== "other"), (t) => t.pos.reason, minSamples), reasonText)}
       ${cutTable("市場別", groupStats(trades, (t) => t.pos.market, minSamples, ["jp", "us"]), (k) => (k === "us" ? "米国株" : "日本株"))}
       ${cutTable("逆張り／順張り別", groupStats(trades, (t) => kindOf(t.pos), minSamples, ["contrarian", "momentum"]), (k) => (k === "momentum" ? "順張り" : "逆張り"))}
       ${cutTable("月別（決済した月）", groupStats(trades, (t) => t.pos.sell.date.slice(0, 7), minSamples).sort((a, b) => (a.key < b.key ? 1 : -1)), (k) => `${k.slice(0, 4)}年${Number(k.slice(5))}月`)}
     </section>
     <section class="card">
       <h2>ルール違反あり／なし</h2>
-      <p class="small muted">決済のときのチェックで分けています。違反ありの成績が悪ければ、ルールを守る意味が数字で分かります。</p>
+      <p class="small muted">決済のときのチェックで分けています。違反ありの成績が悪ければ、ルールを守る意味が数字で分かります。ルールを登録していない手法の取引は、判定していないので「違反なし」に入ります。</p>
       ${cutTable("", groupStats(trades, (t) => (t.violated ? "yes" : "no"), minSamples, ["no", "yes"]), (k) => (k === "yes" ? "違反あり" : "違反なし"))}
       ${violated.length ? `<h3>違反の内訳</h3><ul class="plain small">${counts}</ul>` : `<p class="small">ルール違反の記録はありません。</p>`}
       <p class="small muted">チェックは「保有・記録」の決済済みの記録から直せます。</p>

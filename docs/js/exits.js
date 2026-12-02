@@ -1,7 +1,8 @@
 // 出口ルール。「買った理由」ごとに、利確と損切りの条件を決める。
 // 画面に依存しない計算だけを置く（tests/js でテストする）。
 
-export const REASON_KEYS = ["c1", "c2", "c3", "theme", "mo"];
+// other … ちょる子式・ミネルヴィニ式以外の手法（細かい分類なし。利確・損切りは手法のルールと自分の計画で決める）
+export const REASON_KEYS = ["c1", "c2", "c3", "theme", "mo", "other"];
 
 // 逆張りと順張りは考え方が逆なので、選べる「買った理由」を分ける
 export const REASONS_BY_KIND = { contrarian: ["c1", "c2", "c3", "theme"], momentum: ["mo", "theme"] };
@@ -13,6 +14,7 @@ export function reasonLabel(key, cfg, aim) {
     case "c3": return `条件3（ボリンジャーバンド${aim ? ` −${aim}σ狙い` : ""}）`;
     case "theme": return "テーマ・業績";
     case "mo": return "順張り（ブレイクアウト）";
+    case "other": return "手法のルールと自分の計画";
     default: return key;
   }
 }
@@ -88,6 +90,17 @@ export function exitPlan(pos, stock, cfg, today) {
         },
       };
     }
+    case "other": {
+      // 手法に登録した利確・損切りのルール（登録時の写し）と、自分で決めた損切り価格
+      const plan = pos.plan || {};
+      const stop = pos.stop > 0 ? pos.stop : null;
+      return {
+        take: { text: plan.take || "利確のルールは決めていません（自分で判断）", level: plan.target > 0 ? plan.target : null, hit: plan.target > 0 ? reached(plan.target) : null, manual: !(plan.target > 0) },
+        stop: stop
+          ? { text: plan.stop ? `${plan.stop}（損切り価格を終値で下回ったら）` : "損切り価格を終値で下回ったら損切り", level: stop, hit: close == null ? null : close < stop, manual: false }
+          : { text: plan.stop || "損切りのルールは決めていません（自分で判断）", level: null, hit: null, manual: true },
+      };
+    }
     default:
       throw new Error(`買った理由が不明です: ${pos.reason}`);
   }
@@ -109,6 +122,8 @@ export function validatePosition(p) {
     if (!positive(p.stop)) errors.push("損切り価格を入力してください（計算機の候補から選べます）。");
     else if (positive(p.buyPrice) && p.stop >= p.buyPrice) errors.push("損切り価格は買値より低くしてください。");
   }
+  // ちょる子式・ミネルヴィニ式以外の手法では、理由メモは任意（書かなかった場合は決済時に記録に残る）
+  if (p.reason === "other") return errors;
   const memo = p.memo || {};
   if (!(memo.why || "").trim()) errors.push("メモ「なぜこの銘柄か」は必須です。");
   if (!(memo.basis || "").trim()) errors.push("メモ「根拠は何か」は必須です。");

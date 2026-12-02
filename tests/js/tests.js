@@ -9,12 +9,21 @@ import { earningsEvents, bannerHTML, earningLink, filterEarnings } from "../../d
 import { setHealth, setHealthStudy, entrySupplement } from "../../docs/js/healthview.js";
 import { upsert, removeDate, avgVolume, marginState, shortRatioState, flowSummary } from "../../docs/js/supply.js";
 import { lastFriday } from "../../docs/js/supplyview.js";
+import { exportBackup, importBackup } from "../../docs/js/store.js";
+import * as db from "../../docs/js/db.js";
+import {
+  DEFAULT_METHODS, hasRules, ruleSummary, validateMethod, methodForReason, migratePositions, currentMethodId, switched, switchMethod,
+  methodName, activeMethods, applicableViolations, checklistOf, loadMethods, saveMethod, deleteMethod, moveMethod, resetMethodsCache, methodsCache,
+} from "../../docs/js/methods.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
 
 const results = { passed: 0, failed: [] };
 function test(name, fn) {
   try { fn(); results.passed++; } catch (err) { results.failed.push(`${name}: ${err.message}`); }
 }
+// データベース（IndexedDB）を使うテストは非同期なので、最後にまとめて順に実行する
+const asyncTests = [];
+const atest = (name, fn) => asyncTests.push([name, fn]);
 function eq(actual, expected) {
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
   if (a !== e) throw new Error(`期待 ${e} / 実際 ${a}`);
@@ -627,6 +636,172 @@ test("検証の結果がなくても補足は出し、データがなければ�
   eq(entrySupplement("t2").text.startsWith("過去10年の検証では、この局面"), true);
   eq(entrySupplement("t3"), null);
 });
+
+// ---- フェーズ9A: 手法の管理 ----
+const method = (rules = {}, extra = {}) => ({ id: "x", name: "自作", linked: null, rules: { entry: "", take: "", stop: "", holding: "", earnings: "", checklist: [], ...rules }, ...extra });
+
+test("初期の手法は7つで、ちょる子式・ミネルヴィニ式だけがアプリのルールと連動する", () => {
+  eq(DEFAULT_METHODS.map((m) => m.name), ["ちょる子式の逆張り", "ミネルヴィニ式の順張り", "長期投資・積立", "配当・優待", "決算・ニュース・イベント狙い", "自己流（その他）", "手法なし（その場の判断）"]);
+  eq(DEFAULT_METHODS.filter((m) => m.linked).map((m) => m.id), ["choruko", "minervini"]);
+});
+test("ルールが1つもない手法は「ルール未設定」、どれか1つでもあればルールあり", () => {
+  eq(hasRules(method()), false);
+  eq(ruleSummary(method()), "ルール未設定");
+  eq(hasRules(method({ checklist: ["  "] })), false);
+  eq(hasRules(method({ checklist: ["決算前に手仕舞う"] })), true);
+  eq(hasRules(method({ earnings: "avoid" })), true);
+  eq(hasRules(method({ take: "+10%で利確" })), true);
+  eq(ruleSummary(method({ take: "+10%で利確", checklist: ["損失は1%まで"] })), "利確: +10%で利確。守りたいルール: 損失は1%まで");
+  eq(hasRules(DEFAULT_METHODS[0]), true);
+});
+test("手法の入力チェック: 名前は必須、同じ名前は不可（削除済みは除く）", () => {
+  eq(validateMethod(method({}, { name: " " })).length, 1);
+  eq(validateMethod(method({}, { name: "長期" }), [{ id: "y", name: "長期", deleted: false }]), ["同じ名前の手法があります。"]);
+  eq(validateMethod(method({}, { name: "長期" }), [{ id: "y", name: "長期", deleted: true }]), []);
+  eq(validateMethod(method({ earnings: "maybe" })).length, 1);
+});
+test("既存の記録の移行: 買った理由から手法を決め、理由は残す。2回目は何もしない", () => {
+  eq(methodForReason("c1", "contrarian"), "choruko");
+  eq(methodForReason("c3", undefined), "choruko");
+  eq(methodForReason("mo", "momentum"), "minervini");
+  eq(methodForReason("theme", "momentum"), "minervini");
+  eq(methodForReason("theme", "contrarian"), "choruko");
+  eq(methodForReason("theme", undefined), "choruko");
+  const old = [{ id: "a", reason: "c2" }, { id: "b", reason: "theme", kind: "momentum" }, { id: "c", reason: "mo", methodId: "own" }];
+  const first = migratePositions(old);
+  eq(first.changed, 2);
+  eq(first.positions.map((p) => [p.methodId, p.reason]), [["choruko", "c2"], ["minervini", "theme"], ["own", "mo"]]);
+  eq(old[0].methodId, undefined); // 元の配列は変えない
+  eq(migratePositions(first.positions).changed, 0);
+});
+test("手法の途中変更（すり替え）を記録する", () => {
+  const pos = { id: "a", buyDate: "2026-11-01", methodId: "choruko" };
+  eq(switched(pos), false);
+  eq(currentMethodId(pos), "choruko");
+  const next = switchMethod(pos, "longterm", "2026-11-10", " 下がったので長期に ");
+  eq(next.methodLog, [{ date: "2026-11-10", from: "choruko", to: "longterm", note: "下がったので長期に" }]);
+  eq([currentMethodId(next), switched(next), next.methodId], ["longterm", true, "choruko"]);
+  eq(switched(switchMethod(next, "choruko", "2026-11-12")), true); // 元に戻しても「変えた」
+  for (const [to, date] of [["longterm", "2026-11-11"], ["", "2026-11-11"], ["own", "2026-10-01"], ["own", ""]]) {
+    let threw = false;
+    try { switchMethod(next, to, date); } catch { threw = true; }
+    eq(threw, true);
+  }
+});
+test("決済のルール確認: 未登録の手法は判定なし、決算は「またがない」と決めたときだけ", () => {
+  eq(applicableViolations(method()), []);
+  eq(applicableViolations(method({ take: "x" })), ["switch", "ignoredStop", "noMemo"]);
+  eq(applicableViolations(method({ earnings: "avoid" })), ["earnings", "switch", "ignoredStop", "noMemo"]);
+  eq(applicableViolations(method({ earnings: "ok" })), ["switch", "ignoredStop", "noMemo"]);
+  eq(applicableViolations(DEFAULT_METHODS[0])[0], "earnings");
+  eq(checklistOf(method({ checklist: [" a ", "", "b"] })), ["a", "b"]);
+  eq(checklistOf(null), []);
+});
+test("削除した手法も名前は残り、選択肢からは外れる", () => {
+  const list = [{ id: "a", name: "A", order: 1, deleted: false }, { id: "b", name: "B", order: 0, deleted: true }, { id: "c", name: "C", order: 0, deleted: false }];
+  eq(methodName(list, "b"), "B（削除済み）");
+  eq(methodName(list, "zz"), "（不明な手法）");
+  eq(activeMethods(list).map((m) => m.id), ["c", "a"]);
+});
+test("その他の手法: 計画の利確目標と損切り価格で判定し、なければ自分で判断", () => {
+  const base = { reason: "other", buyPrice: 100 };
+  const p1 = exitPlan({ ...base, plan: { take: "+10%", target: 110 }, stop: 95 }, stock(111), cfg, "2026-11-20");
+  eq([p1.take.level, p1.take.hit, p1.stop.level, p1.stop.hit], [110, true, 95, false]);
+  eq(exitPlan({ ...base, stop: 95 }, stock(94), cfg, "2026-11-20").stop.hit, true);
+  const p2 = exitPlan(base, null, cfg, "2026-11-20");
+  eq([p2.take.manual, p2.stop.manual, p2.take.hit], [true, true, null]);
+  eq(reasonLabel("other", cfg), "手法のルールと自分の計画");
+});
+test("その他の手法では理由メモは任意。ちょる子式は今までどおり必須", () => {
+  const p = { buyDate: "2026-11-01", buyPrice: 100, qty: 1, memo: { why: "", basis: "", lose: "" } };
+  eq(validatePosition({ ...p, reason: "other" }), []);
+  eq(validatePosition({ ...p, reason: "c2" }).length, 3);
+});
+test("守りたいルールを守れなかった項目もルール違反に数える", () => {
+  eq(hasViolation({ violations: { earnings: false }, checks: [{ text: "a", kept: true }] }), false);
+  eq(hasViolation({ violations: {}, checks: [{ text: "a", kept: false }] }), true);
+});
+test("決済時に「違う考え方で持ち続けた」と答えたら、すり替えの違反に自動でチェック", () => {
+  const pos = { buyDate: "2026-11-01", memo: { why: "a", basis: "b", lose: "c" } };
+  eq(autoViolations(pos, { date: "2026-11-10", reason: "利確（ルールどおり）", methodHeld: "changed" }).switch, true);
+  eq(autoViolations(pos, { date: "2026-11-10", reason: "利確（ルールどおり）", methodHeld: "same" }).switch, null);
+});
+test("成績の取引に手法と途中変更の有無が入る", () => {
+  const p = { market: "jp", buyDate: "2026-11-01", buyPrice: 100, qty: 1, methodId: "own", methodLog: [{ to: "none" }], sell: { date: "2026-11-05", price: 110 } };
+  const t = tradeOf(p, 150);
+  eq([t.methodId, t.switched], ["own", true]);
+  eq(tradeOf({ ...p, methodLog: [], sell: { ...p.sell, methodHeld: "changed" } }, 150).switched, true);
+  eq(tradeOf({ ...p, methodLog: [] }, 150).switched, false);
+});
+
+atest("手法: 初回だけ初期の7つを入れ、削除しても入れ直さない", async () => {
+  db.useDatabase(`test-${Date.now()}-a`);
+  resetMethodsCache();
+  eq((await loadMethods()).length, 7);
+  await deleteMethod("none");
+  const again = await loadMethods();
+  eq(again.length, 7);
+  eq(again.find((m) => m.id === "none").deleted, true);
+  eq(activeMethods(methodsCache()).length, 6);
+});
+atest("手法: 追加・編集・並べ替え", async () => {
+  db.useDatabase(`test-${Date.now()}-b`);
+  const all = await loadMethods();
+  await saveMethod({ id: "mine", name: " 押し目買い ", linked: null, order: 7, deleted: false, rules: { entry: "", take: "", stop: "", holding: "", earnings: "", checklist: [" 1%まで ", ""] } }, all);
+  const saved = (await loadMethods()).find((m) => m.id === "mine");
+  eq([saved.name, saved.rules.checklist], ["押し目買い", ["1%まで"]]);
+  let threw = false;
+  try { await saveMethod({ ...saved, id: "other", name: "押し目買い" }, await loadMethods()); } catch { threw = true; }
+  eq(threw, true);
+  await moveMethod("minervini", -1);
+  eq(activeMethods(methodsCache()).slice(0, 2).map((m) => m.id), ["minervini", "choruko"]);
+});
+atest("バックアップ: 手法・日記・画像を含めて元に戻る。画像なしを選ぶと画像は入らない", async () => {
+  db.useDatabase(`test-${Date.now()}-c`);
+  await loadMethods();
+  store.set("positions", [{ id: "p1", methodId: "own" }]);
+  await db.put("trades", { id: "p1", mood: "焦り" });
+  await db.put("images", { id: "img1", tradeId: "p1", blob: new Blob([new Uint8Array([1, 2, 250])], { type: "image/png" }) });
+  const withImages = JSON.parse(JSON.stringify(await exportBackup({ images: true })));
+  const noImages = JSON.parse(JSON.stringify(await exportBackup({ images: false })));
+  eq([withImages.version, withImages.imagesIncluded, withImages.diary.images.length, withImages.diary.methods.length], [2, true, 1, 7]);
+  eq([noImages.imagesIncluded, "images" in noImages.diary], [false, false]);
+  // 全部消してから、画像ありのファイルで戻す
+  for (const name of db.STORES) await db.clear(name);
+  store.set("positions", []);
+  await importBackup(withImages);
+  eq(store.get("positions"), [{ id: "p1", methodId: "own" }]);
+  eq((await db.get("trades", "p1")).mood, "焦り");
+  const img = await db.get("images", "img1");
+  eq([img.blob.type, [...new Uint8Array(await img.blob.arrayBuffer())]], ["image/png", [1, 2, 250]]);
+  // 画像なしのファイルを読み込んでも、今ある画像は残る
+  await db.put("trades", { id: "p1", mood: "落ち着き" });
+  await importBackup(noImages);
+  eq((await db.get("trades", "p1")).mood, "焦り");
+  eq(Boolean(await db.get("images", "img1")), true);
+});
+atest("バックアップ: 日記のない古いファイルでは手法・日記を残す。壊れたファイルは断る", async () => {
+  db.useDatabase(`test-${Date.now()}-d`);
+  await loadMethods();
+  await db.put("daily", { id: "2026-11-20", note: "見送り" });
+  store.set("positions", [{ id: "now" }]);
+  await importBackup({ app: "stock-screener", version: 1, data: { positions: [{ id: "old" }] } });
+  eq(store.get("positions"), [{ id: "old" }]);
+  eq((await db.get("daily", "2026-11-20")).note, "見送り");
+  eq((await db.getAll("methods")).length, 7);
+  for (const bad of [{ app: "stock-screener", data: {}, diary: "x" }, { app: "stock-screener", data: {}, diary: { daily: [{ note: "idなし" }] } }, { app: "stock-screener", data: {}, diary: { unknown: [] } }]) {
+    let threw = false;
+    try { await importBackup(bad); } catch { threw = true; }
+    eq(threw, true);
+  }
+  eq(store.get("positions"), [{ id: "old" }]);
+  store.remove("positions");
+});
+
+for (const [name, fn] of asyncTests) {
+  try { await fn(); results.passed++; } catch (err) { results.failed.push(`${name}: ${err.message}`); }
+}
+db.useDatabase(db.DB_NAME);
 
 document.getElementById("out").textContent =
   `合格 ${results.passed} 件 / 失敗 ${results.failed.length} 件\n` + results.failed.join("\n");

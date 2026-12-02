@@ -20,7 +20,7 @@ export function autoViolations(pos, sell, { earningsDates = null, chart = null }
   const memo = pos.memo || {};
   const result = {
     noMemo: !(memo.why || "").trim() || !(memo.basis || "").trim() || !(memo.lose || "").trim(),
-    switch: sell.reason === SWITCH_REASON ? true : null,
+    switch: sell.reason === SWITCH_REASON || sell.methodHeld === "changed" ? true : null,
     earnings: null,
     ignoredStop: null,
   };
@@ -42,7 +42,9 @@ export function autoViolations(pos, sell, { earningsDates = null, chart = null }
   return result;
 }
 
-export const hasViolation = (sell) => Object.values(sell?.violations ?? {}).some(Boolean);
+// ルール違反があるか。手法に登録した「守りたいルール」を守れなかった項目も違反に数える
+export const hasViolation = (sell) =>
+  Object.values(sell?.violations ?? {}).some(Boolean) || (sell?.checks ?? []).some((c) => c.kept === false);
 
 // ------------------------------------------------------------ 1回分の取引
 
@@ -65,6 +67,9 @@ export function tradeOf(p, usdjpy) {
     days: Math.round((new Date(p.sell.date) - new Date(p.buyDate)) / DAY),
     r: risk ? (p.sell.price - p.buyPrice) / risk : null,
     violated: hasViolation(p.sell),
+    methodId: p.methodId ?? null,
+    switched: (p.methodLog || []).length > 0 || p.sell.methodHeld === "changed",
+    noRules: Boolean(p.sell.noRules),
   };
 }
 

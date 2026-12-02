@@ -4,7 +4,8 @@ import { LABEL, REVERSAL, WARNING } from "./labels.js";
 import { esc, price, number, pct, signClass, shortDate, todayISO, daysBetween } from "./format.js";
 import { drawChart, legendHTML } from "./chart.js";
 import { earningsInfo as earningsOf, overrideKey } from "./earnings.js";
-import { renderPortfolio, renderNewPosition, renderSettings, renderStats, initPortfolio, loadPositions } from "./portfolio.js";
+import { renderPortfolio, renderNewPosition, renderSettings, renderStats, renderMethods, prepareMethods, initPortfolio, loadPositions } from "./portfolio.js";
+import { initMethods } from "./methodsview.js";
 import { mountSizer } from "./sizer.js";
 import { regimeHTML, setRegime, getRegime, mismatch } from "./regime.js";
 import { setSectors, getSectors, watchOnly, sectorDowntrend, inStrong, renderSectors } from "./sectors.js";
@@ -459,6 +460,7 @@ async function route() {
     }
     if (isPortfolio) {
       const context = await loadPortfolioContext();
+      await prepareMethods();
       if (stale()) return;
       document.getElementById("as-of").textContent = "";
       if (second === "new" && MARKETS.includes(third) && fourth) {
@@ -470,6 +472,8 @@ async function route() {
         renderNewPosition(app, context, third, fourth, chart, kind);
       } else if (second === "settings") {
         renderSettings(app, context);
+      } else if (second === "methods") {
+        renderMethods(app, context);
       } else if (second === "stats") {
         const [ijp, ius] = await Promise.all(MARKETS.map((m) => getJSON(`data/${m}/_index.json`).catch(() => null)));
         if (stale()) return;
@@ -634,6 +638,7 @@ app.addEventListener("change", (event) => {
 });
 
 initPortfolio(app, route, getJSON);
+initMethods(app, route);
 initSupply(app, route, getJSON);
 initHealth(app, route);
 initCalendar(app, route);

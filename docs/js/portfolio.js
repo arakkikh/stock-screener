@@ -1,5 +1,5 @@
 // 「保有・記録」の画面。ポジション登録、出口ルールの表示、決済、年初来損益、エクスポート／インポート。
-import { store, exportAll, importAll } from "./store.js";
+import { store, exportBackup, importBackup } from "./store.js";
 import { esc, price, number, pct, signClass, shortDate, todayISO } from "./format.js";
 import { LABEL } from "./labels.js";
 import { REASONS_BY_KIND, reasonLabel, exitPlan, findDropReference, validatePosition } from "./exits.js";
@@ -9,6 +9,8 @@ import { mountSizer } from "./sizer.js";
 import { riskHTML, settingsHTML, saveSettingsFromForm } from "./riskview.js";
 import { VIOLATIONS, SWITCH_REASON, autoViolations, hasViolation } from "./stats.js";
 import { statsHTML } from "./statsview.js";
+import { methodsHTML } from "./methodsview.js";
+import { LINKED, loadMethods, migratePositions, methodsCache, activeMethods, methodName, currentMethodId, switchMethod, applicableViolations, checklistOf, hasRules } from "./methods.js";
 
 const KEY = "positions";
 export const loadPositions = () => store.get(KEY, []);
@@ -34,6 +36,19 @@ const num = (id) => {
 };
 const val = (id) => document.getElementById(id)?.value ?? "";
 
+// 手法（読み込み済みのもの）
+const methodOf = (id) => methodsCache().find((m) => m.id === id) ?? null;
+
+// 「手法 ＞ 細かい分類」の表示。ちょる子式・ミネルヴィニ式だけ、買った理由を細かい分類として出す
+function methodLine(pos, cfg) {
+  const name = esc(methodName(methodsCache(), pos.methodId));
+  const sub = pos.reason && pos.reason !== "other" ? `　<span class="small muted">（${esc(reasonLabel(pos.reason, cfg, pos.aim))}）</span>` : "";
+  const log = (pos.methodLog || [])
+    .map((x) => `<br><span class="small">${shortDate(x.date)} に「${esc(methodName(methodsCache(), x.to))}」へ変更${x.note ? `：${esc(x.note)}` : ""}</span>`)
+    .join("");
+  return `手法: <strong>${name}</strong>${sub}${log ? `<span class="badge warn">途中で変更</span>${log}` : ""}`;
+}
+
 const PRINCIPLES = `
   <ul class="plain">
     <li><strong>買う理由と売る理由は、必ず同じ種類にする。</strong>途中ですり替えない（例: 急落の反発狙いで買ったのに、下がったら「長期保有」に変える、は禁止）。</li>
@@ -44,7 +59,7 @@ const PRINCIPLES = `
 
 // ------------------------------------------------------------ 切り替え（保有・記録／資金設定）
 
-const SUBNAV = [["", "保有・記録"], ["stats", "成績"], ["settings", "資金設定"]];
+const SUBNAV = [["", "保有・記録"], ["stats", "成績"], ["methods", "手法"], ["settings", "資金設定"]];
 function subnavHTML(active) {
   return `<nav class="subnav">${SUBNAV.map(([key, label]) => `<a href="#portfolio${key ? "/" + key : ""}" class="${active === key ? "on" : ""}">${label}</a>`).join("")}</nav>`;
 }
@@ -96,7 +111,9 @@ function positionAlerts(pos, d, stock, plan) {
   if (pos.reason === "mo" && stock.passed === false) out.push(["info", `トレンドテンプレートから外れています（${stock.count}/8）`]);
   if (plan.take.hit) out.push(["entry", `利確の条件に到達：${plan.take.text}`]);
   const earn = earningsInfo(d.market, stock);
-  if (earn.soon) out.push(["warn", `決算はまたがない：決算発表は ${shortDate(earn.next)} の予定`]);
+  const earningsRule = methodOf(currentMethodId(pos))?.rules?.earnings;
+  if (earn.soon && earningsRule === "ok") out.push(["info", `決算発表は ${shortDate(earn.next)} の予定（この手法は決算をまたいでもよい）`]);
+  else if (earn.soon) out.push(["warn", `決算はまたがない：決算発表は ${shortDate(earn.next)} の予定`]);
   if (stock.trend?.exit_warning) out.push(["warn", "手仕舞い警戒（トレンド継続モード）"]);
   const warns = (stock.warnings ?? []).filter((k) => k !== "two_black").map((k) => LABEL[k]);
   if (warns.length) out.push(["warn", `警戒サイン：${warns.join("・")}`]);
@@ -130,7 +147,7 @@ function openCardHTML(pos) {
       }</div>
     </div>
     <p class="small">買い: ${shortDate(pos.buyDate)}　${price(pos.buyPrice, pos.market)} × ${number(pos.qty, 0)}株<br>
-      買った理由: <strong>${esc(reasonLabel(pos.reason, d.config, pos.aim))}</strong></p>
+      ${methodLine(pos, d.config)}</p>
     ${alerts}
     <div class="pos-risk">
       <div><label>損切り価格（リスク計算用）</label>
@@ -142,14 +159,27 @@ function openCardHTML(pos) {
     <label class="check"><input type="checkbox" data-pf="bad-news" ${pos.badNews ? "checked" : ""}>
       <span>悪材料（不祥事・下方修正）が出た<br><span class="small muted">チェックすると「チャートに関係なく売る」を表示します。</span></span></label>
     <details><summary class="small">理由メモを見る</summary>
-      <p class="small"><span class="muted">なぜこの銘柄か</span><br>${esc(pos.memo.why)}</p>
-      <p class="small"><span class="muted">根拠は何か</span><br>${esc(pos.memo.basis)}</p>
-      <p class="small"><span class="muted">何が起きたら負けか</span><br>${esc(pos.memo.lose)}</p>
+      <p class="small"><span class="muted">なぜこの銘柄か</span><br>${esc(pos.memo?.why || "（なし）")}</p>
+      <p class="small"><span class="muted">根拠は何か</span><br>${esc(pos.memo?.basis || "（なし）")}</p>
+      <p class="small"><span class="muted">何が起きたら負けか</span><br>${esc(pos.memo?.lose || "（なし）")}</p>
     </details>
     <div class="actions">
       <button type="button" data-pf="toggle-close">決済を記録する</button>
+      <button type="button" data-pf="toggle-switch">手法を変える</button>
       <button type="button" data-pf="delete">削除</button>
     </div>
+    <form class="form" data-pf-form="switch" hidden>
+      <p class="small">買ったときと違う考え方で持ち続けるときに記録します。記録は成績の「手法を途中で変えた取引」に集計されます。</p>
+      <div class="grid2">
+        <div><label>変えた日</label><input type="date" name="date" value="${todayISO()}" required></div>
+        <div><label>新しい手法</label><select name="to">${activeMethods(methodsCache())
+          .filter((m) => m.id !== currentMethodId(pos))
+          .map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`)
+          .join("")}</select></div>
+      </div>
+      <label>変えた理由（任意）</label><input type="text" name="note" placeholder="例: 下がったので長期で持つことにした">
+      <div class="actions"><button type="submit" class="primary">変更を記録</button></div>
+    </form>
     <form class="form" data-pf-form="close" hidden>
       <div class="grid2">
         <div><label>売った日</label><input type="date" name="date" value="${todayISO()}" required></div>
@@ -158,10 +188,7 @@ function openCardHTML(pos) {
         <div><label>売った理由</label><select name="reason">${SELL_REASONS.map((r) => `<option>${r}</option>`).join("")}</select></div>
       </div>
       <label>ひとこと（任意）</label><input type="text" name="note" placeholder="次に活かすこと">
-      <p class="small muted">買った理由は「${esc(reasonLabel(pos.reason, d.config, pos.aim))}」でした。売る理由も同じ種類ですか？</p>
-      <h3>ルールの確認</h3>
-      <p class="small muted" data-viol-status>自動で判定できるものを調べています…</p>
-      ${violationChecks(null)}
+      ${closeChecksHTML(pos, d.config)}
       <div class="actions"><button type="submit" class="primary">決済を保存</button></div>
     </form>
   </section>`;
@@ -169,8 +196,37 @@ function openCardHTML(pos) {
 
 // ------------------------------------------------------------ ルール違反のチェック
 
-function violationChecks(values, editable = true) {
+// 決済フォームの確認欄。買ったときの手法のルールで判定する（ルール未登録の手法は判定しない）
+function closeChecksHTML(pos, cfg) {
+  const method = methodOf(pos.methodId);
+  const name = esc(methodName(methodsCache(), pos.methodId));
+  const changed = (pos.methodLog || []).length > 0;
+  const held = `<label>買ったとき（${name}）と違う手法の考え方で持ち続けましたか</label>
+      <select name="held"><option value="same" ${changed ? "" : "selected"}>いいえ（同じ考え方で売った）</option><option value="changed" ${changed ? "selected" : ""}>はい（途中で考え方を変えた）</option></select>
+      ${changed ? `<p class="small muted">保有中に手法の変更を記録しているので「はい」にしています。</p>` : ""}`;
+  if (!hasRules(method)) {
+    return `${held}<p class="small muted">「${name}」はルールが登録されていないため、ルール違反の判定はしません（成績と日記には入ります）。</p>`;
+  }
+  const items = checklistOf(method);
+  return `${held}
+      ${pos.reason !== "other" ? `<p class="small muted">買った理由は「${esc(reasonLabel(pos.reason, cfg, pos.aim))}」でした。売る理由も同じ種類ですか？</p>` : ""}
+      <h3>ルールの確認</h3>
+      <p class="small muted" data-viol-status>自動で判定できるものを調べています…</p>
+      ${violationChecks(null, true, applicableViolations(method))}
+      ${items.length ? `<h3>守りたいルール（${name}）</h3>${checklistHTML(items.map((text) => ({ text, kept: true })))}` : ""}`;
+}
+
+// 手法のチェックリスト。kept が true なら「守れた」にチェック
+function checklistHTML(checks, editable = true) {
+  return checks
+    .map((c, i) => `<label class="check small"><input type="checkbox" data-check-item="${i}" ${c.kept ? "checked" : ""} ${editable ? "" : "disabled"}>
+      <span>守れた：${esc(c.text)}</span></label>`)
+    .join("");
+}
+
+function violationChecks(values, editable = true, keys = Object.keys(VIOLATIONS)) {
   return Object.entries(VIOLATIONS)
+    .filter(([key]) => keys.includes(key))
     .map(([key, label]) => `<label class="check small"><input type="checkbox" data-viol="${key}" ${values?.[key] ? "checked" : ""} ${editable ? "" : "disabled"}>
       <span>${esc(label)} <span class="muted" data-viol-note="${key}"></span></span></label>`)
     .join("");
@@ -206,12 +262,13 @@ async function fillAutoViolations(form) {
   const pos = loadPositions().find((p) => p.id === id);
   if (!pos) return;
   if (!form._violationData) form._violationData = await loadViolationData(pos);
-  const sell = { date: form.elements.date.value, reason: form.elements.reason.value };
+  const sell = { date: form.elements.date.value, reason: form.elements.reason.value, methodHeld: form.elements.held.value };
   const auto = autoViolations(pos, sell, form._violationData);
   form._auto = auto;
   for (const [key, value] of Object.entries(auto)) {
     const box = form.querySelector(`[data-viol="${key}"]`);
     const note = form.querySelector(`[data-viol-note="${key}"]`);
+    if (!box) continue;
     if (!box.dataset.touched) {
       if (value != null) box.checked = value;
       else if (box.dataset.auto) box.checked = false; // 自動で付けたチェックの根拠がなくなった
@@ -219,7 +276,8 @@ async function fillAutoViolations(form) {
     }
     note.textContent = value == null ? "（自己申告）" : "（自動判定）";
   }
-  form.querySelector("[data-viol-status]").textContent = "自動で判定できるものはチェックを入れています。違っていれば直してください。";
+  const status = form.querySelector("[data-viol-status]");
+  if (status) status.textContent = "自動で判定できるものはチェックを入れています。違っていれば直してください。";
 }
 
 // ------------------------------------------------------------ 決済済み
@@ -231,16 +289,18 @@ function closedHTML(closed) {
     .map((p) => {
       const d = ctx.markets[p.market];
       const value = pnl(p);
-      const off = p.sell.reason.startsWith("ルール外") || hasViolation(p.sell);
+      const off = !p.sell.noRules && (p.sell.reason.startsWith("ルール外") || hasViolation(p.sell));
       return `<details class="closed" data-pos="${esc(p.id)}">
         <summary><span>${shortDate(p.sell.date)}　${esc(p.name)}${off ? `　<span class="badge warn">ルール外</span>` : ""}</span>
           <span class="num ${signClass(value)}">${money(value, p.market)}</span></summary>
         <p class="small">${shortDate(p.buyDate)} ${price(p.buyPrice, p.market)} → ${shortDate(p.sell.date)} ${price(p.sell.price, p.market)}　× ${number(p.qty, 0)}株
           （${pct((p.sell.price / p.buyPrice - 1) * 100)}）<br>
-          買った理由: ${esc(reasonLabel(p.reason, d.config, p.aim))}<br>売った理由: ${esc(p.sell.reason)}${p.sell.note ? `<br>ひとこと: ${esc(p.sell.note)}` : ""}</p>
-        <p class="small"><span class="muted">なぜこの銘柄か</span> ${esc(p.memo.why)}<br><span class="muted">根拠</span> ${esc(p.memo.basis)}<br><span class="muted">負けの条件</span> ${esc(p.memo.lose)}</p>
-        <p class="small muted">ルールの確認（あとから直せます）</p>
-        ${violationChecks(p.sell.violations)}
+          ${methodLine(p, d.config)}<br>売った理由: ${esc(p.sell.reason)}${p.sell.note ? `<br>ひとこと: ${esc(p.sell.note)}` : ""}${
+            p.sell.methodHeld === "changed" ? `<br><span class="badge warn">買ったときと違う考え方で持ち続けた</span>` : ""}</p>
+        <p class="small"><span class="muted">なぜこの銘柄か</span> ${esc(p.memo?.why || "（なし）")}<br><span class="muted">根拠</span> ${esc(p.memo?.basis || "（なし）")}<br><span class="muted">負けの条件</span> ${esc(p.memo?.lose || "（なし）")}</p>
+        ${p.sell.noRules ? `<p class="small muted">ルールが登録されていない手法のため、ルール違反の判定はしていません。</p>` : `<p class="small muted">ルールの確認（あとから直せます）</p>
+        ${violationChecks(p.sell.violations, true, p.sell.violationKeys ?? Object.keys(VIOLATIONS))}
+        ${p.sell.checks?.length ? checklistHTML(p.sell.checks) : ""}`}
         <div class="actions"><button type="button" data-pf="delete">この記録を削除</button></div>
       </details>`;
     });
@@ -265,9 +325,10 @@ export function renderPortfolio(app, context) {
     <section class="card">${closedHTML(closed)}</section>
     <section class="card">
       <h2>データの保存と復元</h2>
-      <p class="small muted">記録はこの端末のこのブラウザの中にだけ保存されます。ブラウザのデータを消すと記録も消えるので、ときどきエクスポートして保管してください。機種変更のときもこれで移せます。</p>
+      <p class="small muted">記録（保有・売買・手法・日記）はこの端末のこのブラウザの中にだけ保存されます。ブラウザのデータを消すと記録も消えるので、ときどきエクスポートして保管してください。機種変更のときもこれで移せます。</p>
       <div class="actions">
         <button type="button" data-pf="export">エクスポート（ファイルに保存）</button>
+        <label class="check small"><input type="checkbox" data-pf="export-images" checked><span>画像も含める（ファイルが大きくなります）</span></label>
         <label class="btn">インポート（ファイルから復元）<input type="file" accept="application/json,.json" data-pf="import" hidden></label>
       </div>
     </section>`;
@@ -278,6 +339,26 @@ export function renderStats(app, context, indexes) {
   ctx = context;
   app.innerHTML = subnavHTML("stats") + statsHTML(loadPositions(), ctx, indexes);
   window.scrollTo(0, 0);
+}
+
+export function renderMethods(app, context) {
+  ctx = context;
+  app.innerHTML = subnavHTML("methods") + methodsHTML(methodsCache(), loadPositions());
+  window.scrollTo(0, 0);
+}
+
+// 手法を読み込み、手法の入っていない古い記録に手法を入れる（買った理由は残す）。
+// 画面を出す前に毎回呼ぶ。手法のデータベースが使えないときは、手法なしでこれまでどおり動かす
+export async function prepareMethods() {
+  try {
+    await loadMethods();
+  } catch (err) {
+    console.warn(err);
+    return false;
+  }
+  const { positions, changed } = migratePositions(loadPositions());
+  if (changed) savePositions(positions);
+  return true;
 }
 
 export function renderSettings(app, context) {
@@ -318,7 +399,9 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     app.innerHTML = `<p class="pad">銘柄が見つかりません。<a href="#portfolio">戻る</a></p>`;
     return;
   }
-  const options = REASONS_BY_KIND[kind].map((k) => `<option value="${k}">${esc(reasonLabel(k, d.config))}</option>`).join("");
+  const reasonOptions = (list) => list.map((k) => `<option value="${k}">${esc(reasonLabel(k, d.config))}</option>`).join("");
+  const methods = activeMethods(methodsCache());
+  const defaultMethod = methods.find((m) => m.linked === (isMomentum ? "minervini" : "choruko")) ?? methods[0];
   const rule = d.config.momentum.exit, mma = d.config.momentum.ma;
   // 逆張りの理由ごとの説明は、逆張りの銘柄データ（25日線やバンドの値）があるときだけ出す
   const contrarianBlocks = isMomentum ? "" : `
@@ -353,9 +436,14 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
         </div>
         <label class="check"><input type="checkbox" id="pf-margin"><span>信用取引で買った<br><span class="small muted">信用建玉の合計が現金を超えたら警告します。</span></span></label>
 
-        <label for="pf-reason">買った理由（あとから変更できません）</label>
-        <select id="pf-reason"><option value="">選んでください</option>${options}</select>
-        <p class="small muted">買う理由と売る理由は、必ず同じ種類にします。ここで選んだ理由に合わせて、利確と損切りの条件が決まります。</p>
+        <label for="pf-method">手法</label>
+        <select id="pf-method">${methods.map((m) => `<option value="${esc(m.id)}" ${m === defaultMethod ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+        <p class="small muted" id="pf-method-rules"></p>
+        <div id="pf-reason-box">
+          <label for="pf-reason">細かい分類（買った理由。あとから変更できません）</label>
+          <select id="pf-reason"></select>
+          <p class="small muted">買う理由と売る理由は、必ず同じ種類にします。ここで選んだ理由に合わせて、利確と損切りの条件が決まります。</p>
+        </div>
 
         ${contrarianBlocks}
         <div data-for="mo" hidden>
@@ -371,7 +459,7 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
 
         <div class="sizer-box" id="pf-sizer"></div>
 
-        <h3>理由メモ（3つとも必須）</h3>
+        <h3 id="pf-memo-title">理由メモ（3つとも必須）</h3>
         <label for="pf-why">なぜこの銘柄か</label><textarea id="pf-why" rows="2"></textarea>
         <label for="pf-basis">根拠は何か</label><textarea id="pf-basis" rows="2"></textarea>
         <label for="pf-lose">何が起きたら負けか</label><textarea id="pf-lose" rows="2"></textarea>
@@ -382,10 +470,24 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     </section>`;
   window.scrollTo(0, 0);
   const form = document.getElementById("pf-new");
-  if (isMomentum) {
-    document.getElementById("pf-reason").value = "mo";
+  // 手法に合わせて、細かい分類の選択肢とメモの必須／任意を切り替える
+  const applyMethod = () => {
+    const method = methodOf(val("pf-method"));
+    const linked = method?.linked ? LINKED[method.linked] : null;
+    const select = document.getElementById("pf-reason");
+    document.getElementById("pf-reason-box").hidden = !linked;
+    if (linked) {
+      const keep = select.value;
+      select.innerHTML = `<option value="">選んでください</option>${reasonOptions(linked.reasons)}`;
+      select.value = linked.reasons.includes(keep) ? keep : linked.kind === "momentum" ? "mo" : "";
+    } else {
+      select.innerHTML = `<option value="other" selected>other</option>`;
+    }
+    document.getElementById("pf-memo-title").textContent = linked ? "理由メモ（3つとも必須）" : "理由メモ（任意）";
+    document.getElementById("pf-method-rules").textContent = method ? (hasRules(method) ? "" : "この手法はルールが登録されていないため、決済時のルール違反の判定はしません。") : "";
     updateReasonFields(d, chart);
-  }
+  };
+  applyMethod();
   const sizer = mountSizer(document.getElementById("pf-sizer"), {
     market, cfg: d.config, digits: d.decimals, fx: ctx.fx, kind,
     levels: isMomentum ? { ma_fast: s.ma_fast } : { bb_l3: s.levels?.bb_l3 },
@@ -397,15 +499,20 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
   });
   form.addEventListener("input", (event) => {
     if (event.target.id === "pf-target") event.target.dataset.edited = "1";
+    if (event.target.id === "pf-method") {
+      applyMethod();
+      sizer.refresh();
+    }
     if (event.target.id === "pf-date" || event.target.id === "pf-reason") updateReasonFields(d, chart);
     if (["pf-price", "pf-reason", "pf-aim"].includes(event.target.id)) sizer.refresh();
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const reason = val("pf-reason");
+    const method = methodOf(val("pf-method"));
     const pos = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-      market, code, name: s.name, kind,
+      market, code, name: s.name, kind, methodId: method?.id ?? "none",
       buyDate: val("pf-date"), buyPrice: num("pf-price"), qty: num("pf-qty"), reason,
       stop: num("pf-stop"), margin: document.getElementById("pf-margin").checked,
       sector: s.sector, themes: s.themes ?? [],
@@ -415,6 +522,7 @@ export function renderNewPosition(app, context, market, code, chart, kind = "con
     if (reason === "c1") pos.target = num("pf-target");
     if (reason === "c3") pos.aim = val("pf-aim");
     if (reason === "theme") pos.deadline = val("pf-deadline");
+    if (reason === "other") pos.plan = { take: method?.rules?.take ?? "", stop: method?.rules?.stop ?? "" }; // 登録時の手法のルールの写し
     pos.stop0 = pos.stop; // 登録時の損切り価格（成績の R倍数 の 1R に使う。あとで損切り価格を動かしても変えない）
     const errors = validatePosition(pos);
     if (errors.length) {
@@ -455,8 +563,14 @@ export function initPortfolio(app, rerender, loader) {
       const id = idOf(el);
       savePositions(loadPositions().filter((p) => p.id !== id));
       rerender();
+    } else if (action === "toggle-switch") {
+      const form = el.closest("[data-pos]").querySelector("[data-pf-form='switch']");
+      form.hidden = !form.hidden;
     } else if (action === "export") {
-      download(`stock-screener-${todayISO()}.json`, JSON.stringify(exportAll(), null, 2));
+      const images = app.querySelector("[data-pf='export-images']")?.checked ?? true;
+      exportBackup({ images })
+        .then((payload) => download(`stock-screener-${todayISO()}.json`, JSON.stringify(payload, null, 2)))
+        .catch((err) => alert(`エクスポートできませんでした。${err.message}`));
     }
   });
 
@@ -465,7 +579,13 @@ export function initPortfolio(app, rerender, loader) {
     const closeForm = el.closest("[data-pf-form='close']");
     if (closeForm) {
       if (el.dataset.viol) el.dataset.touched = "1";
-      else if (el.name === "date" || el.name === "reason") fillAutoViolations(closeForm);
+      else if (el.name === "date" || el.name === "reason" || el.name === "held") fillAutoViolations(closeForm);
+      return;
+    }
+    if (el.dataset.checkItem !== undefined && !el.closest("form")) {
+      // 決済済みの記録の「守りたいルール」を直す
+      const i = Number(el.dataset.checkItem);
+      update(idOf(el), (p) => ({ ...p, sell: { ...p.sell, checks: p.sell.checks.map((c, j) => (j === i ? { ...c, kept: el.checked } : c)) } }));
       return;
     }
     if (el.dataset.viol) {
@@ -501,8 +621,12 @@ export function initPortfolio(app, rerender, loader) {
       try {
         const payload = JSON.parse(await el.files[0].text());
         const count = (payload?.data?.positions ?? []).length;
-        if (!confirm(`今の記録をすべて消して、ファイルの内容（ポジション・記録 ${count} 件）に置き換えます。よろしいですか？`)) return;
-        importAll(payload);
+        const diary = payload?.diary;
+        const extra = diary
+          ? `、手法 ${(diary.methods ?? []).length} 件、取引の日記 ${(diary.trades ?? []).length} 件、日々の日記 ${(diary.daily ?? []).length} 件${payload.imagesIncluded ? `、画像 ${(diary.images ?? []).length} 枚` : "（画像は含まれていないので、今ある画像は残します）"}`
+          : "（手法・日記は含まれていない古いファイルなので、今ある手法・日記は残します）";
+        if (!confirm(`今の記録を消して、ファイルの内容（ポジション・記録 ${count} 件${extra}）に置き換えます。よろしいですか？`)) return;
+        await importBackup(payload);
         rerender();
       } catch (err) {
         alert(`インポートできませんでした。${err.message}`);
@@ -520,6 +644,20 @@ export function initPortfolio(app, rerender, loader) {
       else rerender();
       return;
     }
+    const switchForm = event.target.closest("[data-pf-form='switch']");
+    if (switchForm) {
+      event.preventDefault();
+      const data = new FormData(switchForm);
+      const id = idOf(switchForm);
+      try {
+        const next = switchMethod(loadPositions().find((p) => p.id === id), data.get("to"), data.get("date"), String(data.get("note") || ""));
+        update(id, () => next);
+        rerender();
+      } catch (err) {
+        alert(err.message);
+      }
+      return;
+    }
     const form = event.target.closest("[data-pf-form='close']");
     if (!form) return;
     event.preventDefault();
@@ -531,11 +669,17 @@ export function initPortfolio(app, rerender, loader) {
     }
     const violations = {};
     for (const box of form.querySelectorAll("[data-viol]")) violations[box.dataset.viol] = box.checked;
-    update(idOf(form), (p) => ({
+    const pos = loadPositions().find((p) => p.id === idOf(form));
+    const method = methodOf(pos.methodId);
+    const items = checklistOf(method);
+    const checks = hasRules(method) ? items.map((text, i) => ({ text, kept: Boolean(form.querySelector(`[data-check-item="${i}"]`)?.checked) })) : [];
+    update(pos.id, (p) => ({
       ...p,
       sell: {
         date: data.get("date"), price: sellPrice, fee, reason: data.get("reason"), note: String(data.get("note") || "").trim(),
         violations, violationsAuto: form._auto ?? null,
+        violationKeys: applicableViolations(method), checks, noRules: !hasRules(method),
+        methodHeld: data.get("held"), methodAtSell: currentMethodId(p),
       },
     }));
     rerender();
