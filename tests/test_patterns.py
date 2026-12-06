@@ -365,3 +365,26 @@ def test_entry_needs_enough_conditions():
 def test_entry_settings_in_config_are_the_backtested_values():
     assert cfg("jp")["entry"] == {"lookback_days": 5, "min_conditions": 2}
     assert cfg("us")["entry"] == {"lookback_days": 5, "min_conditions": 2}
+
+
+
+# ---- 判定に使うアイランドボトム（2026年12月に条件を追加） ----
+
+def _zone_df(rows, lead=60):
+    """前に、高い値段（110〜120）での60日を付ける（小島が安値圏になる）。"""
+    head = [(115, 120, 110, 115)] * lead
+    return candles(head + [(100, 101, 99, 100)] + rows)
+
+
+def test_island_bottom_signal_requires_two_days_and_low_zone():
+    two_days = _zone_df([(96, 97, 95, 96), (96, 96.8, 95.2, 96.2), (99, 100, 98.5, 99.5)])
+    assert [e["signal"] for e in pat.island_bottom_signals(two_days, cfg())] == [63]
+    one_day = _zone_df([(96, 97, 95, 96), (99, 100, 98.5, 99.5)])
+    assert pat.island_bottoms(one_day, cfg()) != [] and pat.island_bottom_signals(one_day, cfg()) == []
+
+
+def test_island_bottom_signal_ignores_islands_outside_low_zone():
+    # 前の60日が小島より安い（小島は高値圏）
+    rows = [(80, 81, 79, 80)] * 60 + [(100, 101, 99, 100), (96, 97, 95, 96), (96, 96.8, 95.2, 96.2), (99, 100, 98.5, 99.5)]
+    df = candles(rows)
+    assert pat.island_bottoms(df, cfg()) != [] and pat.island_bottom_signals(df, cfg()) == []

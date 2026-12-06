@@ -1,11 +1,13 @@
 // 検証結果（バックテスト）のページ。過去10年のデータで、各サインのその後の成績を見る。
 import { esc, number, shortDate } from "./format.js";
-import { LABEL, REVERSAL, WARNING } from "./labels.js";
+import { LABEL, REVERSAL, WARNING, PATTERN, PATTERN_SELL } from "./labels.js";
 import { REGIME_LABEL } from "./regime.js";
 import { HEALTH_LABEL } from "./healthview.js";
+import { zukanLinkFor } from "./zukanview.js";
 
 const ui = { horizon: null, hold: null, mohold: null, query: "", rgperiod: "all" };
 let current = null;
+let currentPatterns = null;
 let currentForward = null, currentCfg = null, currentStudy = null, currentSweep = null, currentHealth = null, currentBreakout = null;
 
 const BUY = {
@@ -45,7 +47,7 @@ function signalTable(d, signals, table, h) {
   const base = { train: signals.baseline.train.h[h]?.mean, test: signals.baseline.test.h[h]?.mean };
   const rows = Object.entries(table)
     .filter(([key]) => signals[key])
-    .map(([key, label]) => `<tr><td>${esc(label)}</td>${cell(signals[key].train.h[h], base.train)}${cell(signals[key].test.h[h], base.test)}</tr>`)
+    .map(([key, label]) => `<tr><td>${esc(label)}${zukanLinkFor(key)}</td>${cell(signals[key].train.h[h], base.train)}${cell(signals[key].test.h[h], base.test)}</tr>`)
     .join("");
   return `<div class="scroll"><table class="bt">${head(d)}
     <tr class="base"><td>いつ買っても（比較の基準）</td>${cell(signals.baseline.train.h[h])}${cell(signals.baseline.test.h[h])}</tr>${rows}</table></div>`;
@@ -169,6 +171,7 @@ const FORWARD_GROUPS = [
   ["entry", "逆張り：エントリー候補", "contrarian"],
   ["breakout", "順張り：ブレイクアウト（出来高を伴う上抜け）", "momentum"],
   ["warn", "逆張り：警戒サイン（すべて）", "contrarian"],
+  ["pattern", "チャートパターン（フェーズ10Cで追加・判定には未使用）", "pattern"],
 ];
 
 // 成績のセル（実運用）。警戒サインは「下がった割合」を的中率として出す
@@ -208,6 +211,7 @@ function backtestFor(d, group, cfg) {
 
 function forwardGroupHTML(d, f, cfg, [group, label, mode]) {
   const warn = group === "warn";
+  const pattern = group === "pattern";
   const minSamples = cfg.forward.min_samples;
   const list = f.groups.filter((g) => g.group === group);
   const current = list.find((g) => g.version === f.current[mode]);
@@ -218,14 +222,15 @@ function forwardGroupHTML(d, f, cfg, [group, label, mode]) {
     const judge = (main?.n ?? 0) < minSamples
       ? `<div class="alert info">まだ判断できない<small>10営業日後まで分かったシグナルが ${main?.n ?? 0}件です（${minSamples}件以上で判断の目安にします）。今の数字は偶然に大きく左右されます。</small></div>`
       : "";
+    const noBt = warn || pattern;
     const rows = f.horizons
-      .map((h) => `<tr><td>${h}営業日後</td>${liveCell(g.h[String(h)], warn)}${warn ? "" : backtestCell(bt.h[String(h)], warn)}${excessCell(g.h[String(h)], warn)}</tr>`)
+      .map((h) => `<tr><td>${h}営業日後</td>${liveCell(g.h[String(h)], warn)}${noBt ? "" : backtestCell(bt.h[String(h)], warn)}${excessCell(g.h[String(h)], warn)}</tr>`)
       .join("");
-    const exitRow = warn ? "" : `<tr class="base"><td>出口ルールどおり<br><span class="small muted">${group === "entry" ? `25日線で利確・最大${cfg.forward.entry_max_hold}日` : `${cfg.momentum.exit.stop_loss_pct}%で損切り・50日線割れ・最大${cfg.forward.breakout_max_hold}日`}</span></td>
+    const exitRow = noBt ? "" : `<tr class="base"><td>出口ルールどおり<br><span class="small muted">${group === "entry" ? `25日線で利確・最大${cfg.forward.entry_max_hold}日` : `${cfg.momentum.exit.stop_loss_pct}%で損切り・50日線割れ・最大${cfg.forward.breakout_max_hold}日`}</span></td>
       ${g.exit ? `<td><b class="num">${pct(g.exit.mean)}</b><br><span class="small muted num">勝率${number(g.exit.win, 0)}%・${count(g.exit.n)}件<br>平均${number(g.exit.days, 0)}日</span></td>` : `<td class="muted small">決済待ち</td>`}
       ${bt.trade ? `<td><span class="num">${pct(bt.trade.mean)}</span><br><span class="small muted num">勝率${number(bt.trade.win, 0)}%<br>${count(bt.trade.n)}回</span></td>` : `<td class="muted">—</td>`}<td></td></tr>`;
     return `${judge}<p class="small muted">シグナル ${count(g.signals)}件（${shortDate(g.first)}〜${shortDate(g.last)}）${g.lost ? `・追跡できなくなった ${g.lost}件を除く` : ""}</p>
-      <div class="scroll"><table class="bt"><tr><th></th><th>実運用</th>${warn ? "" : "<th>バックテスト<br><span class='small'>直近2年</span></th>"}<th>指数との差<br><span class="small">実運用</span></th></tr>${rows}${exitRow}</table></div>`;
+      <div class="scroll"><table class="bt"><tr><th></th><th>実運用</th>${noBt ? "" : "<th>バックテスト<br><span class='small'>直近2年</span></th>"}<th>指数との差<br><span class="small">実運用</span></th></tr>${rows}${exitRow}</table></div>`;
   };
   let body = current ? table(current) : `<p class="small muted">今の設定になってから、まだこのシグナルは出ていません。</p>`;
   if (current?.by_regime && Object.values(current.by_regime).some(Boolean)) {
@@ -245,6 +250,13 @@ function forwardGroupHTML(d, f, cfg, [group, label, mode]) {
       .map(([key, t]) => `<tr><td>${esc(LABEL[key] ?? key)}</td>${liveCell(t.h10, true)}${backtestCell(d.contrarian.signals[key]?.test.h["10"], true)}</tr>`)
       .join("");
     body += `<h3>警戒サインの種類別（10営業日後・全期間）</h3><div class="scroll"><table class="bt"><tr><th>サイン</th><th>実運用</th><th>バックテスト<br><span class="small">直近2年</span></th></tr>${typeRows}</table></div>`;
+  }
+  if (pattern && f.pattern_types && Object.keys(f.pattern_types).length) {
+    const typeRows = Object.entries(f.pattern_types)
+      .map(([key, t]) => `<tr><td>${esc(PATTERN[key] ?? key)}</td>${liveCell(t.h10, PATTERN_SELL.has(key))}${sideCell(currentPatterns?.signals?.[key]?.test.h["10"], null, PATTERN_SELL.has(key))}</tr>`)
+      .join("");
+    body += `<h3>パターンの種類別（10営業日後・全期間）</h3><p class="small muted">買いの合図と売りの合図が混ざっているので、上の合計より種類別の数字を見てください。売りの合図は「下がった割合」を的中として出しています。</p>
+      <div class="scroll"><table class="bt"><tr><th>パターン</th><th>実運用</th><th>バックテスト<br><span class="small">直近2年</span></th></tr>${typeRows}</table></div>`;
   }
   if (older.length) {
     body += `<details><summary class="small">以前の設定でのシグナル（${older.length}）</summary>${older
@@ -435,8 +447,64 @@ function breakoutSweepHTML(sw) {
 // ------------------------------------------------------------ 画面
 
 // forward = 実運用での成績（なければ null）、cfg = 今のしきい値（市場のデータに入っているもの）
-export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null, healthStudy = null, breakout = null) {
+// ------------------------------------------------------------ チャートパターン（フェーズ10C）
+
+// 売りの合図は、基準より低い（下がった）ほうに色を付ける
+function sideCell(stats, base, sell) {
+  if (!stats) return `<td class="muted">—</td>`;
+  const good = base == null ? null : sell ? stats.mean < base : stats.mean > base;
+  const rate = sell ? `下がった${number(100 - stats.win, 0)}%` : `勝率${number(stats.win, 0)}%`;
+  return `<td><b class="num ${good == null ? "" : good ? "better" : "worse"}">${pct(stats.mean)}</b><br><span class="small muted num">${rate}<br>${count(stats.n)}回</span></td>`;
+}
+
+const COMPARE_LABEL = {
+  double_bottom: "ダブルボトム", triple_bottom: "トリプルボトム", double_top: "ダブルトップ", triple_top: "トリプルトップ",
+  island_bottom: "アイランドボトム", island_top: "アイランドリバーサル",
+};
+// 比較の結果、判定に取り入れた条件
+const COMPARE_ADOPTED = new Set(["island_bottom"]);
+const COMPARE_RULE = {
+  double_bottom: "底から5%以上上のネックライン・底の間10日以上", triple_bottom: "同上", double_top: "同上（天井）", triple_top: "同上（天井）",
+  island_bottom: "島が2日以上・安値圏", island_top: "島が2日以上・高値圏",
+};
+
+function patternHTML(pb) {
+  if (!pb) return "";
+  const h = String(pb.main_horizon);
+  const head = (first) => `<tr><th>${first}</th><th>古い期間<br><span class="small">〜${pb.period.split.slice(0, 7)}</span></th><th>直近2年<br><span class="small">${pb.period.split.slice(0, 7)}〜</span></th></tr>`;
+  const base = pb.signals.baseline;
+  const rows = Object.keys(PATTERN)
+    .filter((k) => pb.signals[k])
+    .map((k) => {
+      const sell = PATTERN_SELL.has(k);
+      return `<tr><td>${esc(PATTERN[k])}${zukanLinkFor(k)}<br><span class="small muted">${sell ? "売りの合図" : "買いの合図"}</span></td>
+        ${sideCell(pb.signals[k].train.h[h], base.train.h[h]?.mean, sell)}${sideCell(pb.signals[k].test.h[h], base.test.h[h]?.mean, sell)}</tr>`;
+    })
+    .join("");
+  const cmp = Object.entries(pb.compare ?? {})
+    .map(([k, c]) => {
+      const sell = pb.sell.includes(k);
+      const adopted = COMPARE_ADOPTED.has(k);
+      return `<tr><td>${esc(COMPARE_LABEL[k] ?? k)}<br><span class="small muted">${adopted ? "変える前の条件" : "今の条件"}</span></td>${sideCell(c.all.train.h[h], base.train.h[h]?.mean, sell)}${sideCell(c.all.test.h[h], base.test.h[h]?.mean, sell)}</tr>
+        <tr><td><span class="small">${adopted ? "<b>今の条件</b>（2026年12月に追加）" : "条件を足した場合"}</span><br><span class="small muted">${esc(COMPARE_RULE[k] ?? "")}</span></td>${sideCell(c.clear.train.h[h], base.train.h[h]?.mean, sell)}${sideCell(c.clear.test.h[h], base.test.h[h]?.mean, sell)}</tr>`;
+    })
+    .join("");
+  return `<section class="card" id="bt-patterns">
+    <h2>チャートパターン（フェーズ10Cで追加）</h2>
+    <div class="alert info">候補の判定には使っていません<small>図鑑・検証結果・シグナル追跡にだけ使っています。しきい値はすべて仮置きです（config/thresholds.yaml の chart_patterns）。</small></div>
+    <p class="small muted">${esc(pb.universe)} の ${pb.stocks} 銘柄・${pb.period.start.slice(0, 7)}〜${pb.period.end.slice(0, 7)}。合図の翌営業日の始値で買い、${h}営業日後の終値で売った場合（${shortDate(pb.as_of)} 時点）。
+      売りの合図は「下がった割合」を出し、基準より低い（下がった）ときに色を付けています。</p>
+    <div class="scroll"><table class="bt">${head("サイン")}
+      <tr class="base"><td>いつ買っても（比較の基準）</td>${cell(base.train.h[h])}${cell(base.test.h[h])}</tr>${rows}</table></div>
+    <h3>既存の検出に条件を足した場合</h3>
+    <p class="small muted">図鑑の実例を確かめたときに、横ばいのボックスのような形や、高値圏・安値圏ではないアイランドも検出していることが分かったため、条件を足した場合と比べています。比べた結果、アイランドボトムだけは条件を判定に取り入れました（ほかは変えていません）。</p>
+    <div class="scroll"><table class="bt">${head("サイン")}${cmp}</table></div>
+  </section>`;
+}
+
+export function renderBacktest(app, d, forward = null, cfg = null, study = null, sweep = null, healthStudy = null, breakout = null, patterns = null) {
   current = d;
+  currentPatterns = patterns;
   currentForward = forward;
   currentCfg = cfg;
   currentStudy = study;
@@ -455,7 +523,7 @@ export function renderBacktest(app, d, forward = null, cfg = null, study = null,
     </section>
     ${cfg?.forward ? forwardHTML(d, forward, cfg) : ""}
     ${regimeStudyHTML(study)}${sweepHTML(sweep)}${healthStudyHTML(healthStudy)}
-    ${contrarianHTML(d)}${rciHTML(d)}${momentumHTML(d)}${breakoutSweepHTML(breakout)}`;
+    ${contrarianHTML(d)}${rciHTML(d)}${momentumHTML(d)}${breakoutSweepHTML(breakout)}${patternHTML(patterns)}`;
 }
 
 export function initBacktest(app) {
@@ -464,7 +532,7 @@ export function initBacktest(app) {
     if (!key || key === "query" || !current) return;
     ui[key] = event.target.value;
     const y = window.scrollY;
-    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep, currentHealth, currentBreakout);
+    renderBacktest(app, current, currentForward, currentCfg, currentStudy, currentSweep, currentHealth, currentBreakout, currentPatterns);
     window.scrollTo(0, y);
   });
   app.addEventListener("input", (event) => {

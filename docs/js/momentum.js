@@ -1,6 +1,7 @@
 // 順張りモード（ミネルヴィニ式）の画面。逆張りの一覧とは混ぜない。
 import { esc, price, number, pct, signClass, shortDate } from "./format.js";
 import { drawChart, legendItems, LINE_COLORS } from "./chart.js";
+import { zukanLinkFor } from "./zukanview.js";
 import { earningsInfo } from "./earnings.js";
 import { loadPositions } from "./portfolio.js";
 import { mountFundCard } from "./fund.js";
@@ -195,21 +196,21 @@ function templateHTML(d, s) {
       <td><span class="state ${s.conds[i] ? "on" : "muted"}">${s.conds[i] ? "● 合格" : "✕"}</span></td></tr>`)
     .join("");
   return `<section class="card">
-    <h2>トレンドテンプレート　<span class="num">${s.count} / 8</span>${s.passed ? "　全条件合格" : ""}</h2>
+    <h2>トレンドテンプレート　<span class="num">${s.count} / 8</span>${s.passed ? "　全条件合格" : ""}${zukanLinkFor("template")}</h2>
     <table class="kv exit">${rows}</table>
   </section>`;
 }
 
 function vcpHTML(d, s) {
-  if (!s.passed) return `<section class="card"><h2>VCP</h2><p class="small muted">VCPは、トレンドテンプレートに全条件合格した銘柄だけを判定します。</p></section>`;
+  if (!s.passed) return `<section class="card"><h2>VCP${zukanLinkFor("vcp")}</h2><p class="small muted">VCPは、トレンドテンプレートに全条件合格した銘柄だけを判定します。</p></section>`;
   const v = s.vcp;
-  if (!v) return `<section class="card"><h2>VCP</h2><p class="small muted">VCP（押しが段階的に浅くなる形）は検出されていません。</p></section>`;
+  if (!v) return `<section class="card"><h2>VCP${zukanLinkFor("vcp")}</h2><p class="small muted">VCP（押しが段階的に浅くなる形）は検出されていません。</p></section>`;
   const legs = v.legs
     .map((leg, i) => `<tr><td>収縮${i + 1}<br><span class="small muted num">${shortDate(leg.hd)} ${price(leg.high, d.market)} → ${shortDate(leg.ld)} ${price(leg.low, d.market)}</span></td>
       <td class="num">−${number(leg.depth, 1)}%</td></tr>`)
     .join("");
   return `<section class="card">
-    <h2>VCP　${VCP_STATUS[v.status]}</h2>
+    <h2>VCP　${VCP_STATUS[v.status]}${zukanLinkFor("vcp")}</h2>
     <table class="kv exit">
       ${legs}
       <tr><td>収縮に合わせて出来高が減っている</td><td><span class="state ${v.volume_dry ? "on" : "muted"}">${v.volume_dry ? "● はい" : "✕ いいえ"}</span></td></tr>

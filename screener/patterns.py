@@ -187,6 +187,26 @@ def island_bottoms(df: pd.DataFrame, cfg: dict) -> list:
     return _islands(df["high"].to_numpy(), df["low"].to_numpy(), cfg)
 
 
+def island_bottom_signals(df: pd.DataFrame, cfg: dict) -> list:
+    """判定に使うアイランドボトム。island_bottoms のうち、小島が bottom_min_days 日以上で、
+    bottom_low_zone なら小島のどこかが安値圏にあるものだけを返す（2026年12月に追加した条件）。"""
+    c = cfg["island"]
+    found = island_bottoms(df, cfg)
+    min_days = c.get("bottom_min_days", 1)
+    found = [e for e in found if e["end"] - e["start"] + 1 >= min_days]
+    if c.get("bottom_low_zone"):
+        zone = zone_position(df, cfg).to_numpy()
+        low = cfg["zone"]["low_pct"]
+        ok = []
+        for e in found:
+            part = zone[e["start"] : e["end"] + 1]
+            part = part[~np.isnan(part)]
+            if len(part) and part.min() <= low:
+                ok.append(e)
+        found = ok
+    return found
+
+
 def island_tops(df: pd.DataFrame, cfg: dict) -> list:
     """アイランドリバーサル（天井）。窓を開けて上昇 → 横ばい → 窓を開けて下落。"""
     return _islands(-df["low"].to_numpy(), -df["high"].to_numpy(), cfg)

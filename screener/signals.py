@@ -129,7 +129,7 @@ def reversal_signs(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     out["doji"] = pat.doji(df, cfg) & low_zone
     out["double_bottom"] = _marks(bottoms, df.index, "confirmed", count=2)
     out["triple_bottom"] = _marks(bottoms, df.index, "confirmed", count=3)
-    out["island_bottom"] = mark_days(pat.island_bottoms(df, cfg), df.index, "signal")
+    out["island_bottom"] = mark_days(pat.island_bottom_signals(df, cfg), df.index, "signal")
     out["gap_up"] = pat.gap_up(df, cfg)
     return out
 

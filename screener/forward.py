@@ -50,20 +50,36 @@ CONTRARIAN_SECTIONS = (
 
 # ---------------------------------------------------------------- シグナルの種類と設定の番号
 
+PATTERN_PREFIX = "pat:"  # フェーズ10Cのチャートパターン（判定には使っていない。別の設定の番号で集計する）
+MODES = ("contrarian", "momentum", "pattern")
+
+
 def group_of(kind: str) -> str:
-    """シグナルの種類を、集計のまとまりにする（entry / breakout / warn）。"""
+    """シグナルの種類を、集計のまとまりにする（entry / breakout / warn / pattern）。"""
+    if kind.startswith(PATTERN_PREFIX):
+        return "pattern"
     return "warn" if kind.startswith("warn:") else kind
 
 
 def mode_of(kind: str) -> str:
-    """そのシグナルを出すのが逆張り（contrarian）か順張り（momentum）か。"""
+    """そのシグナルを出すのが逆張り（contrarian）・順張り（momentum）・チャートパターン（pattern）のどれか。"""
+    if kind.startswith(PATTERN_PREFIX):
+        return "pattern"
     return "momentum" if kind == "breakout" else "contrarian"
+
+
+def fill_mode_of(kind: str) -> str:
+    """成績を埋めるのが、どちらの更新か（チャートパターンは逆張りの対象銘柄で探すので、逆張りの更新で埋める）。"""
+    mode = mode_of(kind)
+    return "contrarian" if mode == "pattern" else mode
 
 
 def config_part(cfg: dict, mode: str) -> dict:
     """設定の番号のもとになる、判定と出口に関係するしきい値だけを取り出す。"""
     if mode == "momentum":
         return {"momentum": cfg["momentum"], "forward": cfg["forward"]}
+    if mode == "pattern":
+        return {"chart_patterns": cfg.get("chart_patterns", {}), "forward": cfg["forward"]}
     return {**{k: cfg[k] for k in CONTRARIAN_SECTIONS if k in cfg}, "forward": cfg["forward"]}
 
 
@@ -88,6 +104,9 @@ def contrarian_signals(stocks: Iterable[dict], as_of: str) -> List[Tuple[str, st
             found.append((s["code"], "entry", s["close"]))
         for key in s.get("warnings") or []:
             found.append((s["code"], f"warn:{key}", s["close"]))
+        for p in s.get("patterns") or []:
+            if p.get("d") == as_of:
+                found.append((s["code"], f"{PATTERN_PREFIX}{p['k']}", s["close"]))
     return found
 
 
@@ -106,7 +125,7 @@ def momentum_signals(stocks: Iterable[dict], as_of: str) -> List[Tuple[str, str,
 def add_signals(rows: List[list], signals, as_of: str, versions: Dict[str, str]) -> int:
     """シグナルを履歴に追記する。同じ日・銘柄・種類がすでにあれば足さない（やり直しても重複しない）。
 
-    versions = {"contrarian": 番号, "momentum": 番号}。戻り値は追記した件数。
+    versions = {"contrarian": 番号, "momentum": 番号, "pattern": 番号}。戻り値は追記した件数。
     """
     seen = {(r[COL["d"]], r[COL["c"]], r[COL["k"]]) for r in rows}
     added = 0
@@ -178,7 +197,7 @@ def fill_outcomes(rows: List[list], frames: Dict[str, pd.DataFrame], index_df: O
     finished = 0
     limit = cfg["forward"]["lost_after_days"]
     for row in rows:
-        if row[COL["s"]] != PENDING or mode_of(row[COL["k"]]) != mode:
+        if row[COL["s"]] != PENDING or fill_mode_of(row[COL["k"]]) != mode:
             continue
         kind, date = row[COL["k"]], row[COL["d"]]
         df = frames.get(row[COL["c"]])
@@ -277,7 +296,15 @@ def summarize_rows(rows: List[list]) -> dict:
         if stats is not None:
             stats["hit"] = round(float(np.mean([v < 0 for v in ret]) * 100), 1)
         warn_types[kind[5:]] = {"signals": sum(1 for r in rows if r[COL["k"]] == kind), "h10": stats}
-    return {"groups": out, "warn_types": warn_types}
+    # チャートパターンの種類ごと（10営業日後）
+    pattern_types: Dict[str, dict] = {}
+    for kind in sorted({r[COL["k"]] for r in rows if group_of(r[COL["k"]]) == "pattern"}):
+        ret = [r[COL["r10"]] for r in rows if r[COL["k"]] == kind and r[COL["s"]] != LOST and r[COL["r10"]] is not None]
+        stats = _stats(ret)
+        if stats is not None:
+            stats["hit"] = round(float(np.mean([v < 0 for v in ret]) * 100), 1)
+        pattern_types[kind[len(PATTERN_PREFIX):]] = {"signals": sum(1 for r in rows if r[COL["k"]] == kind), "h10": stats}
+    return {"groups": out, "warn_types": warn_types, "pattern_types": pattern_types}
 
 
 # ---------------------------------------------------------------- 保存と読み込み
@@ -344,7 +371,7 @@ def update(folder: Path, market: str, cfg: dict, as_of: dt.date, mode: str, sign
     today = as_of.isoformat()
     versions_path = folder / f"{market}_versions.json"
     registry = json.loads(versions_path.read_text(encoding="utf-8")) if versions_path.exists() else {}
-    current = {m: config_version(cfg, m) for m in ("contrarian", "momentum")}
+    current = {m: config_version(cfg, m) for m in MODES if m != "pattern" or "chart_patterns" in cfg}
     for m, version in current.items():
         if version not in registry:
             registry[version] = {"mode": m, "first": today, "config": config_part(cfg, m)}

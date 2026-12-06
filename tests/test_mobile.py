@@ -55,6 +55,21 @@ SCREENS = [
     ("#portfolio/manual", "対象外の銘柄を手入力で登録"),
     ("#portfolio/methods", "手法"),
     ("#portfolio/stats", "手法別"),
+    # フェーズ10: 図鑑
+    ("#zukan", "テクニカル分析の図鑑"),
+    ("#zukan/order", "初めての人向けの読む順番"),
+    ("#zukan/i/triangle", "下降三角形"),
+    ("#zukan/i/macd", "シグナル線"),
+    ("#zukan/i/candle-basics", "ローソク足"),
+    # フェーズ10B: 実データとの連動（実例・成績・今出ている銘柄）
+    ("#zukan/i/double-bottom", "ダマシになった例"),
+    ("#zukan/i/rsi", "参考例"),
+    ("#zukan/i/vcp", "バックテストの成績"),
+    # フェーズ10C: 追加したパターン（実例・成績）と検証結果のページ
+    ("#zukan/i/triangle", "バックテストの成績"),
+    ("#jp/bt", "チャートパターン（フェーズ10Cで追加）"),
+    # フェーズ10D: クイズ
+    ("#zukan/quiz", "図鑑のクイズ"),
 ]
 
 
@@ -100,7 +115,7 @@ def test_phase9_screens_fit_iphone_width():
                         WIDTH,
                     )
                     problems.append(f"{hash_}: 横にはみ出しています（幅 {width}px）: {wide}")
-            # 上のタブ（5つ）が1行に収まる
+            # 上のタブ（6つ）が1行に収まる
             tabs = page.evaluate("[...document.querySelectorAll('#market-tabs a')].map((a) => a.getBoundingClientRect().top)")
             if len(set(round(t) for t in tabs)) != 1:
                 problems.append(f"上のタブが1行に収まっていません: {tabs}")

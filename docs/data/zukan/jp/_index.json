@@ -1,0 +1,323 @@
+{
+ "items": {
+  "double-bottom": {
+   "kind": "app",
+   "key": "double_bottom",
+   "total": 5553,
+   "good": 2895,
+   "bad": 1230,
+   "flat": 1428,
+   "examples": 4
+  },
+  "triple-bottom": {
+   "kind": "app",
+   "key": "triple_bottom",
+   "total": 2692,
+   "good": 1417,
+   "bad": 430,
+   "flat": 845,
+   "examples": 4
+  },
+  "double-top": {
+   "kind": "app",
+   "key": "double_top",
+   "total": 4841,
+   "good": 2015,
+   "bad": 1392,
+   "flat": 1434,
+   "examples": 4
+  },
+  "triple-top": {
+   "kind": "app",
+   "key": "triple_top",
+   "total": 2237,
+   "good": 970,
+   "bad": 452,
+   "flat": 815,
+   "examples": 4
+  },
+  "island-bottom": {
+   "kind": "app",
+   "key": "island_bottom",
+   "total": 542,
+   "good": 313,
+   "bad": 107,
+   "flat": 122,
+   "examples": 4
+  },
+  "island-top": {
+   "kind": "app",
+   "key": "island_top",
+   "total": 1520,
+   "good": 542,
+   "bad": 716,
+   "flat": 262,
+   "examples": 4
+  },
+  "doji": {
+   "kind": "app",
+   "key": "doji",
+   "total": 3113,
+   "good": 1183,
+   "bad": 1759,
+   "flat": 171,
+   "examples": 4
+  },
+  "hanging-man": {
+   "kind": "app",
+   "key": "hanging_man",
+   "total": 2662,
+   "good": 642,
+   "bad": 1922,
+   "flat": 98,
+   "examples": 4
+  },
+  "engulfing": {
+   "kind": "app",
+   "key": "engulfing",
+   "total": 1357,
+   "good": 601,
+   "bad": 657,
+   "flat": 99,
+   "examples": 4
+  },
+  "harami": {
+   "kind": "app",
+   "key": "harami",
+   "total": 1563,
+   "good": 592,
+   "bad": 894,
+   "flat": 77,
+   "examples": 4
+  },
+  "gap": {
+   "kind": "app",
+   "key": "gap_up",
+   "total": 3867,
+   "good": 1561,
+   "bad": 1974,
+   "flat": 332,
+   "examples": 4
+  },
+  "two-white": {
+   "kind": "app",
+   "key": "two_white",
+   "total": 1873,
+   "good": 761,
+   "bad": 939,
+   "flat": 173,
+   "examples": 4
+  },
+  "two-black": {
+   "kind": "app",
+   "key": "two_black",
+   "total": 3395,
+   "good": 1110,
+   "bad": 1898,
+   "flat": 387,
+   "examples": 4
+  },
+  "granville": {
+   "kind": "app",
+   "key": "bounce",
+   "total": 2186,
+   "good": 843,
+   "bad": 1159,
+   "flat": 184,
+   "examples": 4
+  },
+  "ma-deviation": {
+   "kind": "app",
+   "key": "cond2",
+   "total": 2432,
+   "good": 673,
+   "bad": 1709,
+   "flat": 50,
+   "examples": 4
+  },
+  "bollinger": {
+   "kind": "app",
+   "key": "cond3",
+   "total": 5056,
+   "good": 1521,
+   "bad": 3411,
+   "flat": 124,
+   "examples": 4
+  },
+  "rci": {
+   "kind": "app",
+   "key": "cond4",
+   "total": 3780,
+   "good": 1204,
+   "bad": 2476,
+   "flat": 100,
+   "examples": 4
+  },
+  "divergence": {
+   "kind": "app",
+   "key": "divergence",
+   "total": 5311,
+   "good": 2518,
+   "bad": 2038,
+   "flat": 755,
+   "examples": 4
+  },
+  "rsi": {
+   "kind": "reference",
+   "key": "rsi",
+   "total": 1822,
+   "good": 901,
+   "bad": 763,
+   "flat": 158,
+   "examples": 4
+  },
+  "macd": {
+   "kind": "reference",
+   "key": "macd",
+   "total": 4934,
+   "good": 2434,
+   "bad": 1599,
+   "flat": 901,
+   "examples": 4
+  },
+  "stochastics": {
+   "kind": "reference",
+   "key": "stochastics",
+   "total": 6542,
+   "good": 2555,
+   "bad": 3673,
+   "flat": 314,
+   "examples": 4
+  },
+  "adx": {
+   "kind": "reference",
+   "key": "adx",
+   "total": 166,
+   "good": 97,
+   "bad": 31,
+   "flat": 38,
+   "examples": 4
+  },
+  "parabolic": {
+   "kind": "reference",
+   "key": "parabolic",
+   "total": 9997,
+   "good": 4945,
+   "bad": 3261,
+   "flat": 1791,
+   "examples": 4
+  },
+  "ichimoku": {
+   "kind": "reference",
+   "key": "ichimoku",
+   "total": 4964,
+   "good": 2313,
+   "bad": 1628,
+   "flat": 1023,
+   "examples": 4
+  },
+  "obv": {
+   "kind": "reference",
+   "key": "obv",
+   "total": 564,
+   "good": 265,
+   "bad": 173,
+   "flat": 126,
+   "examples": 4
+  },
+  "atr": {
+   "kind": "reference",
+   "key": "atr",
+   "total": 403,
+   "good": 403,
+   "bad": 0,
+   "flat": 0,
+   "examples": 3
+  },
+  "vcp": {
+   "kind": "app",
+   "key": "breakout",
+   "total": 408,
+   "good": 200,
+   "bad": 99,
+   "flat": 109,
+   "examples": 4
+  },
+  "inverse-hs": {
+   "kind": "app",
+   "key": "inverse_hs",
+   "total": 276,
+   "good": 116,
+   "bad": 91,
+   "flat": 69,
+   "examples": 4
+  },
+  "hs-top": {
+   "kind": "app",
+   "key": "hs_top",
+   "total": 225,
+   "good": 76,
+   "bad": 80,
+   "flat": 69,
+   "examples": 4
+  },
+  "cup-handle": {
+   "kind": "app",
+   "key": "cup_handle",
+   "total": 4,
+   "good": 2,
+   "bad": 1,
+   "flat": 1,
+   "examples": 2
+  },
+  "triangle": {
+   "kind": "app",
+   "key": "triangle_up",
+   "total": 514,
+   "good": 231,
+   "bad": 151,
+   "flat": 132,
+   "examples": 4
+  },
+  "flag": {
+   "kind": "app",
+   "key": "flag",
+   "total": 153,
+   "good": 72,
+   "bad": 53,
+   "flat": 28,
+   "examples": 4
+  },
+  "box": {
+   "kind": "app",
+   "key": "box_up",
+   "total": 410,
+   "good": 184,
+   "bad": 111,
+   "flat": 115,
+   "examples": 4
+  },
+  "golden-cross": {
+   "kind": "app",
+   "key": "golden_cross",
+   "total": 1774,
+   "good": 811,
+   "bad": 586,
+   "flat": 377,
+   "examples": 4
+  },
+  "dead-cross": {
+   "kind": "app",
+   "key": "dead_cross",
+   "total": 1780,
+   "good": 598,
+   "bad": 781,
+   "flat": 401,
+   "examples": 4
+  }
+ },
+ "market": "jp",
+ "as_of": "2026-12-04",
+ "horizon": 20,
+ "generated_at": "2026-12-06T14:41:30Z"
+}

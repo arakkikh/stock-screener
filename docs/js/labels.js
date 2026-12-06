@@ -26,7 +26,22 @@ export const OTHER = {
   two_white: "上放れ並び赤",
 };
 
-export const LABEL = { ...REVERSAL, ...WARNING, ...OTHER };
+// フェーズ10Cで追加したチャートパターン（判定には使っていない）
+export const PATTERN = {
+  inverse_hs: "逆三尊（ネックライン上抜け）",
+  hs_top: "三尊（ネックライン割れ）",
+  cup_handle: "カップウィズハンドル（上抜け）",
+  triangle_up: "三角保ち合いの上抜け",
+  triangle_down: "三角保ち合いの下抜け",
+  flag: "フラッグの上抜け",
+  box_up: "ボックスの上抜け",
+  box_down: "ボックスの下抜け",
+  golden_cross: "ゴールデンクロス",
+  dead_cross: "デッドクロス",
+};
+export const PATTERN_SELL = new Set(["hs_top", "triangle_down", "box_down", "dead_cross"]);
+
+export const LABEL = { ...REVERSAL, ...WARNING, ...OTHER, ...PATTERN };
 
 // チャートに付ける印の短い名前
 export const SHORT = {

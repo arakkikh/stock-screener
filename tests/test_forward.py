@@ -267,3 +267,39 @@ def test_health_state_is_written_and_summarized():
     g = fw.summarize_rows([a, b])["groups"][0]
     assert g["by_health"]["uptrend"]["mean"] == 2.0 and g["by_health"]["correction"]["mean"] == -4.0
     assert g["by_health"]["rally"] is None
+
+
+# ---- フェーズ10C: チャートパターン ----
+
+def test_pattern_signals_are_collected_and_versioned_separately():
+    stocks = [{"code": "A", "date": "2026-12-04", "close": 10.0, "entry": False, "warnings": [],
+               "patterns": [{"d": "2026-12-04", "k": "inverse_hs"}, {"d": "2026-12-03", "k": "box_up"}]}]
+    signals = fw.contrarian_signals(stocks, "2026-12-04")
+    assert signals == [("A", "pat:inverse_hs", 10.0)]  # 前の日に出たものは記録しない
+    rows = []
+    fw.add_signals(rows, signals, "2026-12-04", {"contrarian": "c1", "momentum": "m1", "pattern": "p1"})
+    assert rows[0][COL["v"]] == "p1"
+    assert (fw.group_of("pat:inverse_hs"), fw.mode_of("pat:inverse_hs"), fw.fill_mode_of("pat:inverse_hs")) == ("pattern", "pattern", "contrarian")
+
+
+def test_pattern_thresholds_do_not_change_existing_versions():
+    base = cfg()
+    changed = copy.deepcopy(base)
+    changed["chart_patterns"]["box"]["min_days"] += 5
+    assert fw.config_version(changed, "contrarian") == fw.config_version(base, "contrarian")
+    assert fw.config_version(changed, "momentum") == fw.config_version(base, "momentum")
+    assert fw.config_version(changed, "pattern") != fw.config_version(base, "pattern")
+
+
+def test_pattern_outcomes_are_filled_by_contrarian_update_and_summarized_by_type():
+    rng = np.random.default_rng(3)
+    df = dated(make_df(100 + rng.normal(0, 1, 60).cumsum()))
+    rows = []
+    fw.add_signals(rows, [("A", "pat:hs_top", 100.0)], day(df, 10), {"contrarian": "c", "momentum": "m", "pattern": "p"})
+    fw.fill_outcomes(rows, {"A": df}, None, cfg(), "momentum", dt.date(2026, 4, 1))
+    assert rows[0][COL["r10"]] is None  # 順張りの更新では埋めない
+    fw.fill_outcomes(rows, {"A": df}, None, cfg(), "contrarian", dt.date(2026, 4, 1))
+    assert rows[0][COL["s"]] == fw.DONE and rows[0][COL["xr"]] is None
+    s = fw.summarize_rows(rows)
+    assert [g["group"] for g in s["groups"]] == ["pattern"]
+    assert s["pattern_types"]["hs_top"]["signals"] == 1 and s["pattern_types"]["hs_top"]["h10"]["n"] == 1

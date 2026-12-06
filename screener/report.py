@@ -9,6 +9,7 @@ import pandas as pd
 from . import indicators as ind
 from . import momentum as mo
 from . import signals as sig
+from . import chart_patterns as cp
 
 
 def _num(value, digits: int) -> Optional[float]:
@@ -50,6 +51,21 @@ def chart_payload(df: pd.DataFrame, cfg: dict, digits: int) -> dict:
         "bb_l2": _column(bb["lower2"], digits),
         "bb_l3": _column(bb["lower3"], digits),
     }
+
+
+def recent_patterns(df: pd.DataFrame, cfg: dict, recent_from: int, dates: List[str]) -> List[dict]:
+    """直近（recent_from 行目以降）に完成したチャートパターン（フェーズ10C）。{"d": 日付, "k": 種類}。
+
+    図鑑とシグナル追跡に使うだけで、候補の判定には使わない。設定がない・計算に失敗した場合は空にする。
+    """
+    if "chart_patterns" not in cfg:
+        return []
+    try:
+        found = cp.all_patterns(df, cfg)
+    except Exception:  # noqa: BLE001  パターンの検出に失敗しても、ほかの判定は出す
+        return []
+    rows = [{"d": dates[e["i"]], "k": key} for key, events in found.items() for e in events if e["i"] >= recent_from]
+    return sorted(rows, key=lambda r: (r["d"], r["k"]))
 
 
 def analyze_stock(df: pd.DataFrame, cfg: dict, digits: int) -> Tuple[dict, dict]:
@@ -119,6 +135,7 @@ def analyze_stock(df: pd.DataFrame, cfg: dict, digits: int) -> Tuple[dict, dict]
             "high": _num(df["high"].iloc[-1], digits),
         },
     }
+    summary["patterns"] = recent_patterns(df, cfg, recent_from, dates)
     chart = chart_payload(df, cfg, digits)
     chart["cnt"] = [int(v) for v in buy["count"].to_numpy()]
     chart["marks"] = _events(flags, dates)

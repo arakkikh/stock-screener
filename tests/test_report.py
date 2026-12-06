@@ -262,3 +262,15 @@ def test_only_history_after_the_last_break_is_used():
 def test_non_positive_price_counts_as_a_break():
     df = ohlc([100, 101, 0, 102, 103])
     assert list(fetch.drop_before_break(df)["close"]) == [102, 103]
+
+
+def test_recent_patterns_lists_chart_patterns_completed_in_recent_days():
+    from screener import report
+    from tests.test_chart_patterns import INV_HS, path
+
+    df = path(INV_HS)
+    dates = [d.strftime("%Y-%m-%d") for d in df.index]
+    found = report.recent_patterns(df, cfg(), len(df) - 30, dates)
+    assert "inverse_hs" in [r["k"] for r in found]  # 同じ期間にゴールデンクロス（25日・75日）も出ている
+    assert all(r["d"] >= dates[len(df) - 30] for r in found)
+    assert "inverse_hs" not in [r["k"] for r in report.recent_patterns(df, cfg(), len(df) - 5, dates)]

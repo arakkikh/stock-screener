@@ -1,5 +1,6 @@
 // 市場の健康状態（ディストリビューションデー／フォロースルーデー）の表示。判定はデータ更新のときに済ませてあり、ここでは表示するだけ。
 import { esc, number, pct, shortDate } from "./format.js";
+import { zukanLinkFor } from "./zukanview.js";
 
 export const HEALTH_LABEL = { uptrend: "上昇", pressure: "圧力", correction: "調整", rally: "反発（FTD待ち）" };
 const FROM_CODE = { u: "uptrend", p: "pressure", c: "correction", r: "rally" };
@@ -65,7 +66,7 @@ export function healthCardHTML(d, market) {
     </div>`)
     .join("");
   return `<section class="card">
-    <h2>市場の健康状態</h2>
+    <h2>市場の健康状態${zukanLinkFor("health")}</h2>
     ${rows}
     <p class="small"><a href="#${market}/h">2000年からの履歴を見る</a></p>
     <p class="small muted">DD（売りの日）: 前日比 −${c.dd_drop_pct}%以上の下落で出来高が前日より多い日。${c.dd_expire_days}営業日か、その日から +${c.dd_expire_gain_pct}% で消えます。

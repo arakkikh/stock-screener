@@ -24,6 +24,16 @@ import {
 } from "../../docs/js/advice.js";
 import { buildConsult, selectRecords, DEFAULT_TEMPLATES, charCount } from "../../docs/js/aiexport.js";
 import { SETTINGS_KEY, capitalJpy, riskPctOf, stopCandidates, positionSize, portfolioRisk } from "../../docs/js/sizing.js";
+import { ITEMS, CATEGORIES, LEVELS, READING_ORDER, SIGNAL_ITEM, itemById, searchItems, normalize } from "../../docs/js/zukan/items.js";
+import { figureSVG } from "../../docs/js/zukan/figure.js";
+import { filterItems, toggleFavorite, setRead, isFavorite, isRead, zukanLink } from "../../docs/js/zukanview.js";
+import { REVERSAL, WARNING, OTHER } from "../../docs/js/labels.js";
+import { exampleFigure, resultText } from "../../docs/js/zukan/examples.js";
+import { currentStocks, statsHTML } from "../../docs/js/zukanlive.js";
+import {
+  makeRng, sideOf, bareFigure, distractors, maskName, questionName, questionSide, questionTrap, questionSummary, questionChart, questionAfter,
+  typesFor, planSession, recordAnswer, summarizeLog, itemStats, weakItems, LOG_MAX,
+} from "../../docs/js/zukan/quiz.js";
 
 const results = { passed: 0, failed: [] };
 function test(name, fn) {
@@ -1109,6 +1119,220 @@ atest("AIに相談: テンプレートと回答はブラウザ内に保存され
   await db.put("answers", { id: "ans-x", site: "Claude", date: "2026-12-01", text: "回答" });
   const backup = await exportBackup({ images: false });
   eq([backup.diary.templates.length, backup.diary.answers[0].site], [1, "Claude"]);
+});
+
+
+// ---- 図鑑（フェーズ10A） ----
+test("図鑑: id は重複せず、カテゴリと難易度は決まった値", () => {
+  eq(new Set(ITEMS.map((it) => it.id)).size, ITEMS.length);
+  const cats = CATEGORIES.map(([k]) => k);
+  eq(ITEMS.filter((it) => !cats.includes(it.cat) || !LEVELS[it.level]).map((it) => it.id), []);
+  eq(ITEMS.length >= 72, true);
+});
+test("図鑑: どの項目にも「ひとことで言うと」「見方」「注意点」があり、売買の合図か条件の説明がある", () => {
+  const bad = ITEMS.filter((it) => !it.summary || !it.how?.length || !it.traps?.length || !(it.buy?.length || it.sell?.length || it.conds?.length));
+  eq(bad.map((it) => it.id), []);
+});
+test("図鑑: 関連する項目・読む順番・サインからのリンク先がすべて存在する", () => {
+  const broken = ITEMS.flatMap((it) => (it.links ?? []).filter((id) => !itemById(id)).map((id) => `${it.id}→${id}`));
+  eq(broken, []);
+  eq(READING_ORDER.filter((id) => !itemById(id)), []);
+  eq(Object.entries(SIGNAL_ITEM).filter(([, id]) => !itemById(id)), []);
+});
+test("図鑑: アプリが出すサインには、すべて図鑑の項目がある", () => {
+  const keys = [...Object.keys(REVERSAL), ...Object.keys(WARNING), ...Object.keys(OTHER).filter((k) => k !== "entry")];
+  eq(keys.filter((k) => !SIGNAL_ITEM[k]), []);
+});
+test("図鑑: すべての模式図が数値の崩れなく描ける", () => {
+  const bad = [];
+  for (const it of ITEMS) {
+    for (const fig of [it.fig, ...(it.figs ?? []).map((f) => f.fig)].filter(Boolean)) {
+      const svg = figureSVG(fig, it.name);
+      if (!svg.startsWith("<svg") || /NaN|undefined|Infinity/.test(svg)) bad.push(it.id);
+    }
+  }
+  eq(bad, []);
+  eq(ITEMS.filter((it) => !it.fig).map((it) => it.id), []);
+});
+test("図鑑: 検索はひらがな・カタカナ・英字の大小を区別しない", () => {
+  eq(normalize("だぶる ボトム"), normalize("ダブルボトム"));
+  eq(searchItems("だぶるぼとむ")[0].id, "double-bottom");
+  eq(searchItems("rsi")[0].id, "rsi");
+  eq(searchItems("さんぞん").map((it) => it.id).includes("hs-top"), true);
+  eq(searchItems("").length, ITEMS.length);
+  eq(searchItems("存在しない言葉ですxyz").length, 0);
+});
+test("図鑑: 難易度・お気に入り・未読で絞り込める", () => {
+  const fav = new Set(["vcp", "rsi"]), read = new Set(["rsi"]);
+  eq(filterItems({ only: "fav" }, fav, read).map((it) => it.id).sort(), ["rsi", "vcp"]);
+  eq(filterItems({ only: "fav", query: "" }, fav, read).length, 2);
+  eq(filterItems({ only: "unread" }, fav, read).some((it) => it.id === "rsi"), false);
+  eq(filterItems({ level: 3 }, fav, read).every((it) => it.level === 3), true);
+});
+test("図鑑: お気に入りと既読はブラウザ内に保存される", () => {
+  store.remove("zukan:fav");
+  store.remove("zukan:read");
+  eq(toggleFavorite("vcp"), true);
+  eq(isFavorite("vcp"), true);
+  eq(toggleFavorite("vcp"), false);
+  setRead("box");
+  eq([isRead("box"), isRead("rsi")], [true, false]);
+  setRead("box", false);
+  eq(isRead("box"), false);
+  eq(zukanLink("vcp").includes("#zukan/i/vcp"), true);
+  eq(zukanLink("ない項目"), "");
+});
+
+
+// ---- 図鑑の実データ（フェーズ10B） ----
+const ex = {
+  code: "0000", name: "テスト", date: "2026-01-09", side: "buy", result: "bad", ret: -5.2, days: 3, entry: 100, stop: 95,
+  t: ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-13", "2026-01-14", "2026-01-15"],
+  o: [100, 99, 98, 97, 96, 100, 98, 96], h: [101, 100, 99, 98, 101, 101, 99, 97], l: [99, 98, 97, 95, 95.5, 99, 96, 93],
+  c: [99, 98, 97, 96, 100, 99, 97, 94], v: [10, 20, 30, 40, 50, 60, 70, 80],
+  zone: [1, 4], signal: 4, stop_i: 7, eval_i: 24, points: [3], hl: [{ y: 101, label: "ネックライン", tone: "neck" }],
+  main: [{ vals: [null, null, 98, 98, 98, 98.5, 98, 97], tone: "b", label: "25日線" }],
+  sub: { label: "RSI", range: [0, 100], levels: [{ v: 30, label: "30" }], series: [{ vals: [50, 40, 30, 20, 35, 40, 30, 20], tone: "b" }] },
+};
+test("図鑑の実例: 図のデータに合図・底・損切りの印、線、下段がそろう", () => {
+  const fig = exampleFigure(ex);
+  eq(fig.candles.length, 8);
+  eq(fig.mark.map((m) => [m.i, m.t]), [[4, "buy"], [3, "dot"], [7, "stop"]]);
+  eq(fig.hl.map((h) => h.tone), ["neck", "stop"]);
+  eq(fig.ma[0].pts.length, 6); // null の2本は描かない
+  eq(fig.sub.levels[0].y, 30);
+  eq(fig.axis.left, "2026/01/05");
+  eq(/NaN|undefined/.test(figureSVG(fig)), false);
+});
+test("図鑑の実例: クイズ用に途中で切ると、その先の印と日付を出さない", () => {
+  const fig = exampleFigure(ex, { upto: 4, hideDates: true });
+  eq(fig.candles.length, 5);
+  eq(fig.mark.some((m) => m.t === "stop"), false);
+  eq([fig.axis.left, fig.axis.prices], [undefined, false]);
+});
+test("図鑑の実例: 窓の端と損切りの目安が同じ値段なら1本にまとめる", () => {
+  const fig = exampleFigure({ ...ex, hl: [{ y: 95, label: "窓の下端", tone: "plain" }] });
+  eq(fig.hl.map((h) => h.label), ["損切りの目安（窓の下端）"]);
+});
+test("図鑑の実例: 結果の文章（ダマシ・うまくいった例・売りの合図・向きのない指標）", () => {
+  eq(resultText(ex, 20), "3営業日後に、終値が損切りの目安（95）を下回った。買値（合図の翌日の始値）から -5.2%");
+  eq(resultText({ ...ex, result: "good", ret: 4.25 }, 20), "20営業日後の終値は、買値（合図の翌日の始値）から +4.3%");
+  eq(resultText({ ...ex, side: "sell", result: "good", ret: -3 }, 20), "20営業日後の終値は、合図の翌日の始値から -3.0%");
+  eq(resultText({ ...ex, side: "info" }, 20), "");
+});
+test("図鑑: 今このサインが出ている銘柄を、直近のサイン・条件・順張りから集める", () => {
+  const base = { stocks: [
+    { code: "1", name: "A", recent: [{ k: "double_bottom", d: "2026-12-01" }], conds: [] },
+    { code: "2", name: "B", recent: [], conds: [2], trend: {} },
+    { code: "3", name: "C", recent: [], conds: [], trend: { perfect_order: true } },
+  ] };
+  const mom = { stocks: [{ code: "9", name: "Z", vcp: { status: "breakout", breakout_date: "2026-12-02" }, passed: true, rs: 95 }] };
+  eq(currentStocks(itemById("double-bottom"), "jp", base, mom).map((s) => s.code), ["1"]);
+  eq(currentStocks(itemById("ma-deviation"), "jp", base, mom).map((s) => s.code), ["2"]);
+  eq(currentStocks(itemById("perfect-order"), "jp", base, mom).map((s) => s.code), ["3"]);
+  eq(currentStocks(itemById("vcp"), "jp", base, mom).map((s) => [s.code, s.link]), [["9", "#jp/m/9"]]);
+});
+test("図鑑: バックテストの成績は比較の基準と並べ、売りの合図は「下がった割合」で出す", () => {
+  const st = (win, mean) => ({ n: 100, win, mean });
+  const period = { start: "2016-11-11", split: "2024-11-11", end: "2026-11-11" };
+  const bt = { market: "jp", period, config: { backtest: { main_horizon: 10 } }, contrarian: { signals: {
+    baseline: { train: { h: { 10: st(52, 0.5) } }, test: { h: { 10: st(54, 0.8) } } },
+    double_top: { train: { h: { 10: st(40, -0.3) } }, test: { h: { 10: st(45, -0.1) } } },
+  } } };
+  const html = statsHTML(itemById("double-top"), bt);
+  eq(html.includes("いつ買っても"), true);
+  eq(html.includes("下がった割合 60%"), true);
+  eq(statsHTML(itemById("rsi"), bt), "");
+});
+
+
+// ---- チャートパターン（フェーズ10C） ----
+test("図鑑: 10Cで追加したパターンの成績は、パターン用のバックテストから出す（売りは下がった割合）", () => {
+  const st = (win, mean) => ({ n: 50, win, mean });
+  const pbt = { market: "us", main_horizon: 10, period: { start: "2016-11-11", split: "2024-11-11", end: "2026-11-11" }, signals: {
+    baseline: { train: { h: { 10: st(52, 0.6) } }, test: { h: { 10: st(54, 0.7) } } },
+    triangle_up: { train: { h: { 10: st(56, 0.1) } }, test: { h: { 10: st(58, -0.1) } } },
+    triangle_down: { train: { h: { 10: st(40, -0.5) } }, test: { h: { 10: st(45, 0.9) } } },
+  } };
+  const html = statsHTML(itemById("triangle"), null, {}, pbt);
+  eq(html.includes("三角保ち合いの上抜け") && html.includes("三角保ち合いの下抜け"), true);
+  eq(html.includes("下がった割合 60%"), true);
+  eq(html.includes("#us/bt"), true);
+});
+test("図鑑: 今出ているパターンは、毎日の判定の patterns から集める", () => {
+  const base = { stocks: [{ code: "7", name: "G", recent: [], patterns: [{ k: "box_down", d: "2026-12-03" }], conds: [] }] };
+  eq(currentStocks(itemById("box"), "jp", base, null).map((s) => s.code), ["7"]);
+  eq(currentStocks(itemById("flag"), "jp", base, null), []);
+});
+test("図鑑: 追加したパターンの項目は「アプリで検出」になり、サインから図鑑へ飛べる", () => {
+  for (const id of ["inverse-hs", "hs-top", "cup-handle", "triangle", "flag", "box", "golden-cross", "dead-cross"]) eq(Boolean(itemById(id).detect?.added), true);
+  eq([SIGNAL_ITEM.triangle_down, SIGNAL_ITEM.golden_cross, SIGNAL_ITEM.box_up], ["triangle", "golden-cross", "box"]);
+});
+
+
+// ---- クイズ（フェーズ10D） ----
+test("クイズ: すべての項目で問題が作れ、正解は1つで、選択肢は重ならない", () => {
+  const rng = makeRng(1);
+  const bad = [];
+  for (const it of ITEMS) {
+    for (const type of typesFor(it, false)) {
+      const q = { name: questionName, side: questionSide, trap: questionTrap, summary: questionSummary }[type](it, rng);
+      const ok = q.choices.length >= 2 && new Set(q.choices).size === q.choices.length && q.answer >= 0 && q.answer < q.choices.length;
+      const right = type === "side" ? q.choices[q.answer] === (sideOf(it) === "buy" ? "買いの合図" : "売りの合図") : q.choices[q.answer] === it.name;
+      if (!ok || !right) bad.push(`${it.id}:${type}`);
+    }
+  }
+  eq(bad, []);
+});
+test("クイズ: 名前当ての図と説明の問題は、答えの名前を伏せる", () => {
+  const fig = bareFigure(itemById("inverse-hs").fig);
+  eq([fig.text.length, fig.hl.every((h) => !h.label), fig.mark.every((m) => !m.label)], [0, true, true]);
+  eq(figureSVG(fig).includes("左肩"), false);
+  eq(maskName("逆三尊は逆三尊です", itemById("inverse-hs")), "〇〇は〇〇です");
+  const q = questionSummary(itemById("double-bottom"), makeRng(2));
+  eq(q.prompt.includes("ダブルボトム"), false);
+});
+test("クイズ: 注意点の問題では、同じ注意点を持つ紛らわしい項目を選択肢に入れない", () => {
+  const gc = itemById("golden-cross");
+  for (let seed = 1; seed < 30; seed++) {
+    const q = questionTrap(gc, makeRng(seed));
+    const trap = q.prompt.split("「")[1];
+    const others = q.choices.filter((c, i) => i !== q.answer).map((name) => ITEMS.find((x) => x.name === name));
+    eq(others.some((x) => x.traps.some((t) => t.includes("横ばいの相場")) && trap.includes("横ばいの相場")), false);
+  }
+  eq(distractors(gc, 3, makeRng(3)).some((x) => gc.links.includes(x.id)), false);
+});
+test("クイズ: 実際のチャートの問題（形当てと、このあとどうなったか）", () => {
+  const exGood = { side: "buy", result: "good" }, exBad = { side: "sell", result: "bad" };
+  const a = questionAfter(itemById("double-bottom"), exGood);
+  eq([a.choices[a.answer]], ["上がった（合図どおり）"]);
+  const b = questionAfter(itemById("double-top"), exBad);
+  eq([b.choices[b.answer]], ["上がった（損切りの目安を超えた）"]);
+  const c = questionChart(itemById("double-bottom"), exGood, makeRng(4), ["double-bottom", "double-top", "inverse-hs", "gap", "doji"]);
+  eq(c.choices[c.answer], "ダブルボトム");
+  eq(c.choices.every((name) => ["ダブルボトム", "ダブルトップ", "逆三尊", "窓（ギャップ）", "十字線"].includes(name)), true);
+});
+test("クイズ: 10問の計画を作り、実例のある項目だけが実際のチャートの問題になる", () => {
+  const plan = planSession({ count: 10, chartItems: ["double-bottom"], rng: makeRng(5) });
+  eq(plan.length, 10);
+  eq(plan.filter((p) => p.type === "chart" || p.type === "after").every((p) => p.item === "double-bottom"), true);
+});
+test("クイズ: 記録と苦手な項目（間違えた項目は2回続けて正解するまで残る）", () => {
+  let log = [];
+  log = recordAnswer(log, { item: "rsi", type: "summary", ok: false, at: "1" });
+  log = recordAnswer(log, { item: "vcp", type: "name", ok: true, at: "2" });
+  eq(weakItems(log).map((w) => w.id), ["rsi"]);
+  log = recordAnswer(log, { item: "rsi", type: "trap", ok: true, at: "3" });
+  eq(weakItems(log).map((w) => w.id), ["rsi"]); // 1回正解しただけでは残る（正答率5割）
+  log = recordAnswer(log, { item: "rsi", type: "trap", ok: true, at: "4" });
+  eq(weakItems(log), []);
+  eq(summarizeLog(log).rate, 75);
+  eq(itemStats(log).rsi.n, 3);
+  const review = planSession({ count: 5, review: true, log: recordAnswer(log, { item: "macd", type: "summary", ok: false }), rng: makeRng(6) });
+  eq(review.every((p) => p.item === "macd"), true);
+  let many = [];
+  for (let i = 0; i < LOG_MAX + 5; i++) many = recordAnswer(many, { item: "rsi", type: "summary", ok: true, at: String(i) });
+  eq(many.length, LOG_MAX);
 });
 
 // 1件ずつ時間を区切って実行する（止まったままにならないように）

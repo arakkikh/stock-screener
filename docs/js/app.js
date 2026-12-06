@@ -16,6 +16,8 @@ import { marketMemoHTML, stockMemoHTML, supplyBadges, stockState, loadStock, ini
 import { renderMomentumList, renderMomentumDetail, initMomentum } from "./momentum.js";
 import { renderFundList, renderFundDetail, mountFundCard, initFund } from "./fund.js";
 import { renderBacktest, initBacktest } from "./backtest.js";
+import { renderZukan, renderItem, renderReadingOrder, initZukan, zukanLinkFor } from "./zukanview.js";
+import { renderQuiz, initQuiz } from "./quizview.js";
 
 const MARKETS = ["jp", "us"];
 const app = document.getElementById("app");
@@ -294,12 +296,12 @@ function conditionsHTML(d, s) {
   return `<section class="card">
     <h2>買いの条件　<span class="num">${s.count} / 4</span> 点灯</h2>
     <table class="kv">
-      ${row(`条件1　前日比 ${b.drop_pct}%以下`, pct(s.change_pct), s.conds.includes(1))}
-      ${row(`条件2　${ma.mid}日線からの乖離 ${b.ma_deviation_pct}%以下`, pct(s.deviation_pct), s.conds.includes(2))}
-      ${row(`条件3　ボリンジャーバンド（${b.bb_period}日）`, `−2σ ${price(s.levels.bb_l2, d.market)} ／ −3σ ${price(s.levels.bb_l3, d.market)}`, s.conds.includes(3), `−${s.bb_level}σ 到達`)}
-      ${row(`条件4　RCI（${b.rci_period}日）${b.rci_max}%以下`, number(s.rci, 1) + "%", s.conds.includes(4))}
-      ${row(`補助　${ma.mid}日線割れ後、${ma.long}日線で反発`, `${ma.long}日線 ${price(s.levels.ma_long, d.market)}`, s.bounce, "強いサイン")}
-      ${row("補助　−2σのダイバージェンス", "1番底が−2σ割れ、2番底は内側", s.divergence, "検出")}
+      ${row(`条件1　前日比 ${b.drop_pct}%以下${zukanLinkFor("cond1")}`, pct(s.change_pct), s.conds.includes(1))}
+      ${row(`条件2　${ma.mid}日線からの乖離 ${b.ma_deviation_pct}%以下${zukanLinkFor("cond2")}`, pct(s.deviation_pct), s.conds.includes(2))}
+      ${row(`条件3　ボリンジャーバンド（${b.bb_period}日）${zukanLinkFor("cond3")}`, `−2σ ${price(s.levels.bb_l2, d.market)} ／ −3σ ${price(s.levels.bb_l3, d.market)}`, s.conds.includes(3), `−${s.bb_level}σ 到達`)}
+      ${row(`条件4　RCI（${b.rci_period}日）${b.rci_max}%以下${zukanLinkFor("cond4")}`, number(s.rci, 1) + "%", s.conds.includes(4))}
+      ${row(`補助　${ma.mid}日線割れ後、${ma.long}日線で反発${zukanLinkFor("bounce")}`, `${ma.long}日線 ${price(s.levels.ma_long, d.market)}`, s.bounce, "強いサイン")}
+      ${row(`補助　−2σのダイバージェンス${zukanLinkFor("divergence")}`, "1番底が−2σ割れ、2番底は内側", s.divergence, "検出")}
     </table>
     ${newsCheck}
   </section>`;
@@ -309,7 +311,7 @@ function eventListHTML(s, table, empty) {
   const items = s.recent.filter((e) => e.k in table);
   if (!items.length) return `<p class="muted small">${empty}</p>`;
   return `<ul class="plain">${items
-    .map((e) => `<li><span class="num">${shortDate(e.d)}</span>　${esc(eventLabel(s, e))}${e.d === s.date ? "（最新日）" : ""}</li>`)
+    .map((e) => `<li><span class="num">${shortDate(e.d)}</span>　${esc(eventLabel(s, e))}${e.d === s.date ? "（最新日）" : ""}${zukanLinkFor(e.k)}</li>`)
     .join("")}</ul>`;
 }
 
@@ -335,10 +337,10 @@ function signsHTML(d, s) {
   <section class="card">
     <h2>トレンド継続モード</h2>
     <table class="kv">
-      <tr><td>保有継続ゾーン<br><span class="small muted">${ma.short}日 ＞ ${ma.mid}日 ＞ ${ma.long}日線で、3本とも上向き</span></td>
+      <tr><td>保有継続ゾーン${zukanLinkFor("perfect_order")}<br><span class="small muted">${ma.short}日 ＞ ${ma.mid}日 ＞ ${ma.long}日線で、3本とも上向き</span></td>
           <td><span class="state ${t.perfect_order ? "on" : "muted"}">${t.perfect_order ? "● ゾーン内" : "—"}</span></td></tr>
       <tr><td>${ma.short}日線と${ma.mid}日線の接近回数<br><span class="small muted">${d.config.trend.exit_warning_count}回目で手仕舞い警戒</span></td><td>${approach}</td></tr>
-      <tr><td>上放れ並び赤（上昇継続）</td><td><span class="state ${t.two_white ? "on" : "muted"}">${t.two_white ? "● 最新日に出現" : "—"}</span></td></tr>
+      <tr><td>上放れ並び赤（上昇継続）${zukanLinkFor("two_white")}</td><td><span class="state ${t.two_white ? "on" : "muted"}">${t.two_white ? "● 最新日に出現" : "—"}</span></td></tr>
     </table>
   </section>`;
 }
@@ -425,7 +427,7 @@ const MODE_PATH = { contrarian: "", momentum: "/m", fund: "/f", sector: "/s" };
 // 上部のタブ（市場）と、その下の切り替え（逆張り／順張り／ファンダ）の表示を合わせる
 function showTabs(market, mode) {
   for (const tab of document.querySelectorAll("#market-tabs a")) {
-    tab.classList.toggle("on", tab.dataset.market === (market ?? (location.hash.startsWith("#calendar") ? "calendar" : location.hash.startsWith("#diary") ? "diary" : "portfolio")));
+    tab.classList.toggle("on", tab.dataset.market === (market ?? (location.hash.startsWith("#calendar") ? "calendar" : location.hash.startsWith("#diary") ? "diary" : location.hash.startsWith("#zukan") ? "zukan" : "portfolio")));
     if (MARKETS.includes(tab.dataset.market)) tab.href = `#${tab.dataset.market}${MODE_PATH[mode]}`;
   }
   const modes = document.getElementById("mode-tabs");
@@ -447,11 +449,20 @@ async function route() {
   const isPortfolio = first === "portfolio";
   const isCalendar = first === "calendar";
   const isDiary = first === "diary";
-  const market = isPortfolio || isCalendar || isDiary ? null : MARKETS.includes(first) ? first : store.get("market", "jp");
+  const isZukan = first === "zukan";
+  const market = isPortfolio || isCalendar || isDiary || isZukan ? null : MARKETS.includes(first) ? first : store.get("market", "jp");
   const mode = isPortfolio ? "contrarian" : second === "m" ? "momentum" : second === "f" ? "fund" : second === "s" ? "sector" : "contrarian";
   showTabs(market, mode);
   updateBanner(token);
   try {
+    if (isZukan) {
+      document.getElementById("as-of").textContent = "";
+      if (second === "i" && third) renderItem(app, third);
+      else if (second === "order") renderReadingOrder(app);
+      else if (second === "quiz") renderQuiz(app);
+      else renderZukan(app);
+      return;
+    }
     if (isCalendar) {
       const context = await loadPortfolioContext();
       const events = await getJSON("data/events.json").catch(() => null);
@@ -548,9 +559,10 @@ async function route() {
       const sweep = await getJSON(`data/${market}_regime_sweep.json`).catch(() => null);
       const healthStudy = await getJSON(`data/${market}_health_study.json`).catch(() => null);
       const breakout = await getJSON(`data/${market}_breakout_sweep.json`).catch(() => null);
+      const patterns = await getJSON(`data/${market}_pattern_backtest.json`).catch(() => null);
       if (stale()) return;
       document.getElementById("as-of").textContent = "";
-      renderBacktest(app, data, forward, base?.config ?? null, study, sweep, healthStudy, breakout);
+      renderBacktest(app, data, forward, base?.config ?? null, study, sweep, healthStudy, breakout, patterns);
       window.scrollTo(0, 0);
       return;
     }
@@ -663,6 +675,8 @@ setEntryCaution(cautionHTML);
 initSupply(app, route, getJSON);
 initHealth(app, route);
 initCalendar(app, route);
+initZukan(app, route);
+initQuiz(app, route);
 initMomentum(app, getJSON);
 initFund(app, getJSON);
 initBacktest(app);
