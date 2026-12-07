@@ -134,5 +134,150 @@
     "lost_after_days": 120
    }
   }
+ },
+ "54051f50": {
+  "mode": "contrarian",
+  "first": "2026-12-07",
+  "config": {
+   "ma": {
+    "short": 5,
+    "mid": 25,
+    "long": 100
+   },
+   "buy": {
+    "drop_pct": -2.5,
+    "ma_deviation_pct": -5.0,
+    "bb_period": 20,
+    "bb_ddof": 0,
+    "bb_touch": "low",
+    "rci_period": 9,
+    "rci_max": -90
+   },
+   "ma100_bounce": {
+    "lookback_days": 5,
+    "near_pct": 1.0
+   },
+   "swing": {
+    "window": 3
+   },
+   "bb_divergence": {
+    "min_gap_days": 5,
+    "max_gap_days": 40,
+    "min_rebound_pct": 3.0,
+    "retest_tolerance_pct": 3.0
+   },
+   "zone": {
+    "lookback_days": 60,
+    "low_pct": 25,
+    "high_pct": 75
+   },
+   "candle": {
+    "long_body_pct": 1.5,
+    "doji_body_ratio": 0.1,
+    "hanging_shadow_ratio": 2.0,
+    "hanging_upper_max_ratio": 0.15,
+    "window_min_pct": 0.2,
+    "similar_body_ratio": 0.5
+   },
+   "gap_up": {
+    "min_pct": 1.0
+   },
+   "island": {
+    "max_days": 10,
+    "bottom_min_days": 2,
+    "bottom_low_zone": true
+   },
+   "double": {
+    "similar_pct": 3.0,
+    "min_gap_days": 5,
+    "max_gap_days": 60,
+    "min_depth_pct": 3.0,
+    "max_breakout_days": 20
+   },
+   "entry": {
+    "lookback_days": 5,
+    "min_conditions": 2
+   },
+   "trend": {
+    "slope_days": 1,
+    "approach_pct": 1.5,
+    "exit_warning_count": 3
+   },
+   "forward": {
+    "min_samples": 30,
+    "entry_max_hold": 20,
+    "entry_stop_pct": null,
+    "breakout_max_hold": 40,
+    "lost_after_days": 120
+   }
+  }
+ },
+ "477d4775": {
+  "mode": "pattern",
+  "first": "2026-12-07",
+  "config": {
+   "chart_patterns": {
+    "swing_window": 5,
+    "head_shoulders": {
+     "min_span_days": 20,
+     "max_span_days": 120,
+     "head_margin_pct": 3.0,
+     "shoulder_diff_pct": 6.0,
+     "neck_diff_pct": 6.0,
+     "min_depth_pct": 6.0,
+     "max_breakout_days": 25
+    },
+    "cup_handle": {
+     "min_cup_days": 30,
+     "max_cup_days": 250,
+     "min_depth_pct": 12,
+     "max_depth_pct": 35,
+     "rim_diff_pct": 5.0,
+     "bottom_band_pct": 15,
+     "min_bottom_share_pct": 20,
+     "prior_gain_pct": 20,
+     "min_handle_days": 5,
+     "max_handle_days": 25,
+     "max_handle_depth_pct": 12,
+     "breakout_volume_ratio": 1.4
+    },
+    "triangle": {
+     "min_days": 20,
+     "max_days": 90,
+     "flat_slope_pct": 0.05,
+     "fit_tolerance_pct": 1.5,
+     "breakout_pct": 1.0
+    },
+    "flag": {
+     "max_pole_days": 15,
+     "min_pole_gain_pct": 15,
+     "min_flag_days": 5,
+     "max_flag_days": 25,
+     "max_retrace_pct": 50,
+     "require_volume_dry": true,
+     "trend_ma": 50
+    },
+    "box": {
+     "min_days": 30,
+     "max_days": 120,
+     "max_range_pct": 15,
+     "touch_tolerance_pct": 1.5,
+     "min_touches": 2,
+     "breakout_pct": 1.0
+    },
+    "ma_cross": {
+     "fast": 25,
+     "slow": 75,
+     "stop_lookback_days": 10
+    }
+   },
+   "forward": {
+    "min_samples": 30,
+    "entry_max_hold": 20,
+    "entry_stop_pct": null,
+    "breakout_max_hold": 40,
+    "lost_after_days": 120
+   }
+  }
  }
 }
